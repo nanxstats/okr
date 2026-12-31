@@ -1,4 +1,4 @@
-//! Source resolution against snapshot and forge metadata.
+//! CRAN repository and Git remote source resolution.
 
 pub mod dcf;
 
@@ -35,10 +35,10 @@ pub struct ResolvedEntry {
     pub source: ResolvedSource,
     pub exclude: Vec<String>,
     pub include_tests: Option<bool>,
-    /// The `sha256` input pin declared for a direct URL source.
+    /// Declared `sha256` pin for a direct URL source.
     pub declared_sha256: Option<String>,
-    /// The tree digest a fresh prior lock recorded for this exact source.
-    /// The rebuilt tree must reproduce it.
+    /// Locked tree digest from a current prior lockfile that a rebuild must
+    /// match.
     pub expected_tree_digest: Option<String>,
     pub preferred_fetch_method: Option<FetchMethod>,
 }
@@ -49,7 +49,7 @@ pub enum ResolvedSource {
         version: String,
         url: String,
     },
-    /// A direct `url::` download of a gzip tarball or zip archive.
+    /// Direct `url::` download of a gzip tarball or zip archive.
     Archive {
         source: String,
         url: String,
@@ -80,7 +80,7 @@ pub struct CranResolution {
     pub archived: bool,
 }
 
-/// The source package versions that a repository's `PACKAGES` index lists.
+/// Source package versions parsed from a repository's `PACKAGES.gz` index.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepositoryIndex {
     repository: Repository,
@@ -114,14 +114,13 @@ impl RepositoryIndex {
         let artifact = if repository.is_fixed() {
             fetcher.fetch_url(&url, None, "snapshot PACKAGES index")?
         } else {
-            // Nothing says that the index behind a `repo-url` is immutable,
-            // so it is read again whenever the network allows. A cached copy
-            // only stands in for it offline.
+            // A `repo-url` repository can change over time, so reload its index
+            // online and reuse the cached copy only in offline mode.
             fetcher
                 .refresh_url_if_exists(&url, "repository PACKAGES index")?
                 .ok_or_else(|| {
                     Error::Fetch(format!(
-                        "could not find a package index at {url}; project.repo-url must be the root of a CRAN-like repository, the URL that contains `src/contrib`"
+                        "could not find a package index at {url}; project.repo-url must be the root URL of a repository with a CRAN layout (containing `src/contrib`)"
                     ))
                 })?
         };
@@ -431,7 +430,7 @@ struct BitbucketCommitResponse {
     hash: String,
 }
 
-/// Resolve all declared entries without performing dependency solving.
+/// Resolves all declared entries by lookup without solving dependencies.
 pub fn resolve(
     config: &Config,
     fetcher: &Fetcher,
@@ -475,7 +474,7 @@ fn resolve_inner(
 
     progress.begin(Phase::Resolve, declarations.len());
     for declaration in declarations {
-        // Whatever resolving this entry fetches is reported against it.
+        // Attribute downloads during resolution to this entry.
         let fetcher = &fetcher.for_task(progress.task(&declaration.name));
         let resolved = match &declaration.source {
             DeclaredSource::Cran { requested_version } => resolve_cran_entry(
@@ -509,8 +508,7 @@ fn resolve_inner(
     Ok(Resolution { entries, warnings })
 }
 
-/// What resolution settled on, as the short clause shown for a finished
-/// source.
+/// Formats the short status clause shown after resolving a source.
 fn resolved_outcome(entry: &ResolvedEntry) -> String {
     match &entry.source {
         ResolvedSource::Cran { version, .. } => format!("resolved {version}"),
@@ -536,7 +534,7 @@ fn resolved_outcome(entry: &ResolvedEntry) -> String {
     }
 }
 
-/// A commit SHA abbreviated for display.
+/// Abbreviates a commit SHA to 7 characters for display.
 pub(crate) fn short_commit(commit: &str) -> &str {
     commit.get(..7).unwrap_or(commit)
 }
@@ -595,11 +593,11 @@ fn resolve_cran_entry(
         && let Some(locked) = locked
         && locked.version != cran.version
     {
-        // The lock belongs to this configuration, so the same repository
-        // listed another version when the lock was written.
+        // The prior lock matches this config, so the repository updated this
+        // wildcard entry since the last sync.
         warnings.push(format!(
-            "{} was locked at version {}, but {} now lists {}; that version will be locked",
-            declaration.name, locked.version, index.repository, cran.version
+            "{} was locked at version {}, but {} now lists {}; locking {}",
+            declaration.name, locked.version, index.repository, cran.version, cran.version
         ));
     }
     let prior = locked.filter(|prior| prior.version == cran.version);
@@ -741,12 +739,12 @@ fn resolve_remote_entry(
 
     if spec.reference.is_none() {
         warnings.push(format!(
-            "{} has no ref; the default branch resolved to {} and that SHA will be locked",
+            "{} has no ref; locking default branch commit {}",
             declaration.name, commit
         ));
     } else if warn_named_ref {
         warnings.push(format!(
-            "{} uses ref {}; it resolved to {} and that SHA will be locked",
+            "{} uses movable ref {}; locking commit {}",
             declaration.name,
             requested_ref.as_deref().unwrap_or("HEAD"),
             commit
@@ -1014,9 +1012,9 @@ impl<'a> PriorRemote<'a> {
     }
 }
 
-/// A prior tree digest is comparable only when this okr release produced it:
-/// extraction and pruning rules are inputs to the digest, and a release may
-/// change them.
+/// Returns the expected tree digest only when the prior lock was written by
+/// this okr version, because extraction or pruning rules can change between
+/// releases.
 fn tree_expectation(previous: Option<&Lockfile>, digest: &str) -> Option<String> {
     previous
         .filter(|lock| lock.okr_version == env!("CARGO_PKG_VERSION"))
@@ -1204,8 +1202,8 @@ mod tests {
         let repository = write_repository(&directory, b"Package: alpha\nVersion: 1.0.0\n");
         assert_eq!(version(&online, &repository), "1.0.0");
 
-        // okr cannot know that a `repo-url` names a fixed snapshot, so an
-        // index that moved is seen by the next online resolution.
+        // okr cannot tell whether a `repo-url` points to a fixed snapshot, so
+        // an updated index is seen by the next online resolution.
         write_repository(&directory, b"Package: alpha\nVersion: 1.1.0\n");
         assert_eq!(version(&online, &repository), "1.1.0");
 
@@ -1230,8 +1228,8 @@ mod tests {
             )
             .unwrap();
 
-        // The snapshot is immutable, so the cached index answers even an
-        // online resolution, and nothing is requested from the network.
+        // A dated snapshot is immutable, so the cached index answers online
+        // resolutions without making network requests.
         for offline in [false, true] {
             let fetcher = Fetcher::new(cache.clone(), offline).unwrap();
             let index = RepositoryIndex::load(&fetcher, &repository).unwrap();
@@ -1263,7 +1261,9 @@ mod tests {
             "{message}"
         );
         assert!(
-            message.contains("project.repo-url must be the root of a CRAN-like repository"),
+            message.contains(
+                "project.repo-url must be the root URL of a repository with a CRAN layout"
+            ),
             "{message}"
         );
     }
@@ -1323,7 +1323,7 @@ mod tests {
         assert_eq!(
             resolution.warnings,
             [format!(
-                "alpha was locked at version 1.0.0, but the repository at {} now lists 1.1.0; that version will be locked",
+                "alpha was locked at version 1.0.0, but the repository at {} now lists 1.1.0; locking 1.1.0",
                 repository.url()
             )]
         );

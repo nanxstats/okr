@@ -40,8 +40,7 @@ fn cran_sync_offline_noop_and_mutation_verification_need_no_host_tools() {
     let lock_text = String::from_utf8(first_lock.clone()).unwrap();
     let manifest: serde_json::Value = serde_json::from_slice(&first_json).unwrap();
     assert!(lock_text.starts_with("version = 3\n"));
-    // The repository is the `repo-url` exactly as written. It names no
-    // snapshot date, so the lock records none.
+    // `repo-url` is used as written without a snapshot date.
     assert!(
         lock_text.contains(&format!(
             "url = \"file://{}/src/contrib/tinyone_1.0.0.tar.gz\"\n",
@@ -50,8 +49,8 @@ fn cran_sync_offline_noop_and_mutation_verification_need_no_host_tools() {
         "{lock_text}"
     );
     assert!(!lock_text.contains("snapshot = "), "{lock_text}");
-    // Regression test for #84: nor does it record a time. A `generated` key
-    // used to show the Unix epoch here.
+    // Regression test for #84: `okr.lock` omits timestamps and the old
+    // `generated` key.
     assert!(!lock_text.contains("generated"), "{lock_text}");
     assert!(!lock_text.contains(".files]"));
     assert!(!lock_text.contains("artifact-digest"));
@@ -210,8 +209,7 @@ fn snapshot_selects_the_dated_public_snapshot_and_is_recorded_in_the_lock() {
         lock_text.contains("snapshot = \"2026-06-30\"\n"),
         "{lock_text}"
     );
-    // Regression test for #84: the date is recorded once. A `generated` key
-    // used to repeat it as midnight, which read as the time of the sync.
+    // Regression test for #84: `snapshot` appears once with no `generated` timestamp.
     assert!(!lock_text.contains("generated"), "{lock_text}");
     assert!(
         lock_text.contains(&format!(
@@ -275,8 +273,8 @@ fn a_moving_repo_url_is_followed_and_a_version_that_moved_is_reported() {
     assert!(first_lock.contains("version = \"1.0.0\"\n"), "{first_lock}");
 
     // The repository publishes a new version under the same URL. A sync that
-    // has to rebuild the tree reads the index again instead of trusting the
-    // copy in the cache, and says that the locked version moved.
+    // rebuilds the tree reloads the index instead of reusing the cached copy
+    // and warns that the locked version moved.
     publish_package(&repository, "tinyone", "1.1.0");
     fs::remove_dir_all(project.path().join("deps-src")).unwrap();
     okr(project.path(), &cache, &empty_path)
@@ -284,7 +282,7 @@ fn a_moving_repo_url_is_followed_and_a_version_that_moved_is_reported() {
         .assert()
         .success()
         .stderr(predicate::str::contains(format!(
-            "warning: tinyone was locked at version 1.0.0, but the repository at file://{} now lists 1.1.0; that version will be locked",
+            "warning: tinyone was locked at version 1.0.0, but the repository at file://{} now lists 1.1.0; locking 1.1.0",
             repository.display()
         )));
     let moved_lock = fs::read_to_string(project.path().join("okr.lock")).unwrap();
@@ -490,7 +488,7 @@ fn file_git_reference_with_a_source_link_rebuilds_offline_from_the_normalized_cl
         .arg("sync")
         .assert()
         .success()
-        // Host tools run silently: nothing they print may reach the terminal.
+        // Host tool output is captured and must not reach stderr.
         .stderr(predicate::str::contains("git ").not());
     let first_lock = fs::read(project.path().join("okr.lock")).unwrap();
     let first_manifest = fs::read(project.path().join("deps-src/_manifest.json")).unwrap();
@@ -677,7 +675,7 @@ fn write_cran_config(project: &Path) {
     write_repository_config(project, &fixture_path("fixture-repo/2026-06-30"));
 }
 
-/// Declare `tinyone` from the CRAN-like repository rooted at `repository`.
+/// Declares `tinyone` from the repository rooted at `repository`.
 fn write_repository_config(project: &Path, repository: &Path) {
     fs::write(
         project.join("okr.toml"),

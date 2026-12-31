@@ -1,4 +1,4 @@
-//! Reproducible, vendored R source context for coding agents.
+//! Reproducible R source context for coding agents.
 
 pub mod cli;
 pub mod config;
@@ -13,7 +13,7 @@ pub mod rlib;
 pub mod spec;
 pub mod vendor;
 
-/// Errors surfaced by the library and their stable CLI exit classes.
+/// Library errors and their CLI exit code classes.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("{0}")]
@@ -29,7 +29,7 @@ pub enum Error {
 }
 
 impl Error {
-    /// Map an error to the public exit-code contract in SPEC.md section 6.
+    /// Maps an error to its CLI exit code (see `SPEC.md` section 6).
     #[must_use]
     pub const fn exit_code(&self) -> u8 {
         match self {

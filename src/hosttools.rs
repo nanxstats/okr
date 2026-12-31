@@ -1,4 +1,4 @@
-//! Optional `git` and `gh` detection and shell-outs through `xshell`.
+//! Optional `git` and `gh` discovery and subprocess helpers via `xshell`.
 
 use std::env;
 use std::ffi::OsStr;
@@ -219,11 +219,10 @@ impl HostTools {
     }
 }
 
-/// Run a host tool and return its standard output.
+/// Runs a host tool and returns its trimmed stdout.
 ///
-/// The tool is never echoed and never writes to the terminal, where
-/// `okr sync` may be drawing progress. When it fails, what it wrote to
-/// standard error becomes part of the error instead.
+/// Captures output without echoing so it does not overwrite `okr sync`
+/// progress. On failure, includes the tool's stderr in the returned error.
 fn capture(command: xshell::Cmd<'_>) -> std::result::Result<String, String> {
     let description = command.to_string();
     let output = command
@@ -299,7 +298,7 @@ fn executable_file(path: &Path) -> bool {
 }
 
 fn shell_error(error: xshell::Error) -> Error {
-    Error::Fetch(format!("could not prepare host-tool command: {error}"))
+    Error::Fetch(format!("could not prepare host tool command: {error}"))
 }
 
 #[cfg(test)]

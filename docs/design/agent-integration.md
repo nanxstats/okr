@@ -4,32 +4,31 @@ icon: lucide/bot
 
 # Agent integration
 
-The vendor tree is arranged so an agent can discover and search source context
-with ordinary filesystem tools. No `okr`-specific API is required for basic
-use.
+okr organizes the vendor tree so coding agents can discover and search source
+files with standard filesystem tools. Agents do not need a custom API.
 
-## Human-readable manifest
+## Markdown manifest
 
-`deps-src/_manifest.md` begins by marking the tree as generated, read-only
-reference material and prints its environment digest. Packages and references
-have separate tables.
+`deps-src/_manifest.md` starts by marking the tree as generated reference
+material and prints its environment digest. Packages and references appear in
+separate tables.
 
-Package rows include name, version, source, license, path, and the normalized
-`Title` from `DESCRIPTION`. Reference rows use the pinned commit in place of a
+Package rows include the name, version, source, license, path, and normalized
+`Title` from `DESCRIPTION`. Reference rows show the pinned commit instead of a
 package version and include a `DESCRIPTION` title when the repository provides
 one.
 
-This is the best entry point for a person or general-purpose coding agent:
+Point people or coding agents to this file first:
 
 ```text
 Read deps-src/_manifest.md, then inspect the relevant package under
 deps-src/. Treat the tree as generated reference material and do not edit it.
 ```
 
-## Machine-readable manifest
+## JSON manifest
 
-`deps-src/_manifest.json` is schema-versioned and includes the same entries plus
-integrity fields. Its top-level shape is:
+`deps-src/_manifest.json` includes a `schema` version field along with the same
+entries and integrity digests:
 
 ```json
 {
@@ -51,19 +50,18 @@ integrity fields. Its top-level shape is:
 }
 ```
 
-Optional metadata is represented as `null`. Evaluation harnesses should check
-`schema` before consuming entries and use `okr verify --json` as the integrity
-gate rather than trusting a manifest in isolation. Schema 1 also carried an
-`artifact_digest` per entry; schema 2 keeps only the tree digest that
-`okr verify` recomputes.
+Missing optional metadata is serialized as `null`. Evaluation harnesses should
+check `schema` before reading entries and run `okr verify --json` to verify
+tree integrity before trusting the manifest.
 
-## Optional `AGENTS.md` discovery
+## Optional discovery in AGENTS.md
 
-`okr` leaves project-specific coding agent instructions alone by default.
-A prompt can point the agent directly to `deps-src/_manifest.md`, as shown above.
+By default, okr does not edit your project's `AGENTS.md` file. You can point
+the agent directly to `deps-src/_manifest.md` in your prompt, as shown in the
+Markdown manifest section.
 
-For projects that want a persistent discovery instruction, setting
-`manifest.agents-file = true` makes sync create or update this block:
+If you want persistent discovery instructions in `AGENTS.md`, set
+`manifest.agents-file = true` so `okr sync` creates or updates this block:
 
 ```markdown
 <!-- okr:begin -->
@@ -74,28 +72,27 @@ verified by hash.
 <!-- okr:end -->
 ```
 
-Only the marker-delimited block is managed. Project-specific instructions
-before and after it remain untouched. Malformed or duplicate marker pairs are
-a configuration error rather than an invitation to rewrite the file.
-Disabling the option stops future edits; it does not remove a block that was
-previously created.
+okr updates only the text between `<!-- okr:begin -->` and `<!-- okr:end -->`
+and leaves surrounding text unchanged. If `AGENTS.md` contains malformed or
+duplicate markers, `okr sync` exits with a configuration error without
+modifying the file. Setting `manifest.agents-file = false` stops future
+updates without removing an existing block.
 
-## Read-only means generated
+## Treat the vendor tree as generated
 
-The source tree is not an R library and is not intended as an editable vendor
-fork. Changes inside it fail verification and are replaced by a later sync.
+Do not edit files inside the vendor tree: local edits fail `okr verify` and are
+overwritten on the next `okr sync`.
 
-When a source fix is needed, make it in the upstream repository or change the
-declaration to the desired ref, then run `okr sync` again. When the context is
-too broad, adjust `vendor.exclude` or a per-entry exclusion in `okr.toml` and
-regenerate the tree so the lock records the new bytes.
+To change vendored code, update the upstream repository or point the
+declaration at a different ref, then run `okr sync` again. To narrow the files
+included in context, update `vendor.exclude` or an entry's `exclude` list in
+`okr.toml` and run `okr sync` so `okr.lock` records the new tree digest.
 
-The default `.gitignore` entry avoids accidentally committing large generated
-trees. When a sealed evaluation repository intentionally commits the source
-context, set `vendor.gitignore = false` and remove any vendor entry that `init`
-already added to `.gitignore`.
+By default, okr adds the vendor path to `.gitignore` so large generated trees
+are not committed accidentally. If a self-contained evaluation repository needs
+to commit the vendor tree, set `vendor.gitignore = false` and remove any entry
+that `okr init` already added to `.gitignore`.
 
-For projects that are themselves R packages, `init` and `sync` also update an
-existing `.Rbuildignore` with anchored, escaped rules for the configured vendor
-path, `okr.toml`, and `okr.lock`. `okr` does not create `.Rbuildignore` in other
-projects.
+If `.Rbuildignore` already exists, `okr init` and `okr sync` add anchored,
+escaped rules for the vendor path, `okr.toml`, and `okr.lock` without creating
+`.Rbuildignore` in projects that do not have one.

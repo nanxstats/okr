@@ -10,32 +10,31 @@ icon: lucide/house
 
 Reproducible R source context for coding agents.
 
-`okr` retrieves exact R package sources and arbitrary reference repositories,
-organizes them into a greppable source tree, and records enough provenance to
-verify every byte later.
+okr downloads R package sources and reference repositories into a greppable
+source tree and records provenance and digests so you can verify every file
+later.
 
-## Why
+## Installed R packages and source code
 
-An installed R library is poor context for a coding agent. Package R code is
-stored in binary lazy-load databases, and compiled `src/` trees are removed
-during installation. Metadata remains visible, but much of the implementation
-the agent needs to inspect does not.
+An installed R library gives a coding agent little source code to read. R code
+is stored in binary lazy load databases, and compiled `src/` trees are removed
+during installation. Metadata files such as `DESCRIPTION` and `NAMESPACE` stay
+readable, while most of the R and compiled implementation files are missing.
 
-`okr` creates a synthetic monorepo alongside the project. It can contain exact
-CRAN package versions, packages from Git forges, and non-package repositories
-that provide useful standards, protocols, or examples. A lockfile and aggregate
-tree digests make the result suitable for reproducible, offline evaluation as
-well as day-to-day agent work.
+okr creates a synthetic monorepo alongside your project. It can hold specific
+CRAN package versions, packages from Git forges, and other repositories that
+contain standards, protocols, or examples. The lockfile and aggregate tree
+digests support reproducible offline evaluations as well as daily agent work.
 
-## Start here
+## Get started
 
-Install with Homebrew:
+Install okr with Homebrew:
 
 ```console
 brew install nanxstats/tap/okr
 ```
 
-Or install with Cargo:
+Or install it with Cargo:
 
 ```console
 cargo install okr
@@ -49,31 +48,29 @@ okr add ggsci
 okr sync
 ```
 
-The result includes:
+These commands create the following files and directories:
 
-- `okr.toml`, the declarations you maintain;
-- `okr.lock`, the resolved versions, commits, acquisition methods, and digests;
-- `deps-src/`, the pruned source trees;
-- `deps-src/_manifest.md` and `_manifest.json`, indexes for people, agents, and
-  evaluation harnesses.
+- `okr.toml`: the declarations you maintain.
+- `okr.lock`: the resolved versions, commits, fetch methods, and digests.
+- `deps-src/`: the pruned source trees.
+- `deps-src/_manifest.md` and `deps-src/_manifest.json`: indexes for people,
+  agents, and evaluation harnesses.
 
-Point coding agents to `deps-src/_manifest.md` in the task prompt when they need
-the vendored context. Projects that prefer persistent automatic discovery can
-opt in to a managed marker block in `AGENTS.md`.
+Point coding agents to `deps-src/_manifest.md` in your task prompt when they
+need vendored source context. If you want automatic discovery across sessions,
+enable the optional `AGENTS.md` pointer in `okr.toml`.
 
-Continue with the [quick start](guide/quickstart.md), then see
-[source declarations](guide/sources.md) for CRAN, GitHub, GitLab, Bitbucket,
-arbitrary Git hosts, direct tarball or zip archives, and reference
-repositories.
+Continue with the [Quick start](guide/quickstart.md) guide, or see
+[Source declarations](guide/sources.md) for CRAN, GitHub, GitLab, Bitbucket,
+custom Git hosts, direct tarball or zip archives, and reference repositories.
 
-## Less is more
+## Scope
 
-`okr` installs nothing. It does not install R, mutate an R library, or solve
-package dependencies. Use `rig` for R toolchains and `pak`, `renv`, `rv`, or
-`install.packages()` for package installation. `okr` can inspect the installed
-library read-only and report whether its versions agree with the vendored
-sources. System requirement discovery and container construction also remain
-with those environment tools: use `renv::sysreqs()` or `pak::pkg_sysreqs()`,
-then follow renv's Docker workflow when building an image.
-okr's lock, vendored tree, manifests, and verification command compose into
-that workflow without owning it.
+okr does not install R, modify an R library, or solve package dependencies.
+Use `rig` for R toolchains and `pak`, `renv`, `rv`, or `install.packages()` to
+install packages. okr can inspect the installed library without modifying it
+and report whether installed versions match the vendored sources. Handle system
+requirements and container builds with those tools as well: use
+`renv::sysreqs()` or `pak::pkg_sysreqs()`, then follow `renv`'s Docker workflow
+to build an image. You can pass okr's lockfile, vendor tree, manifests, and
+`okr verify` command directly into your container build.

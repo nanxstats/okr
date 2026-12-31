@@ -1,4 +1,4 @@
-//! Strict project configuration models and validation.
+//! Project configuration models and validation.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -11,8 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::spec::{PackageSpec, RemoteLocation, RemoteSpec, parse_package};
 use crate::{Error, Result};
 
-/// The Posit Public Package Manager CRAN repository whose dated snapshots
-/// `project.snapshot` selects.
+/// Base URL for dated Posit Public Package Manager CRAN snapshots.
 pub const SNAPSHOT_BASE_URL: &str = "https://packagemanager.posit.co/cran";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,7 +61,7 @@ impl Config {
         }
         if let (Some(snapshot), Some(repo_url)) = (&self.project.snapshot, &self.project.repo_url) {
             return Err(Error::Config(format!(
-                "project.snapshot and project.repo-url cannot both be set: `repo-url` is the complete repository URL and is used exactly as written, so okr does not append the snapshot to it. Remove `snapshot`; if the repository is dated, keep the date in the URL, for example `repo-url = \"{}/{snapshot}\"`",
+                "project.snapshot and project.repo-url cannot both be set: `repo-url` is the complete repository URL, so okr does not append `snapshot` to it. Remove `snapshot` and include the date in the URL if needed, for example `repo-url = \"{}/{snapshot}\"`",
                 repo_url.trim_end_matches('/')
             )));
         }
@@ -105,8 +104,7 @@ impl Config {
         Ok(entries)
     }
 
-    /// The repository that CRAN declarations resolve against, when the
-    /// project configures one.
+    /// Returns the configured CRAN repository, if any.
     #[must_use]
     pub fn repository(&self) -> Option<Repository> {
         match (&self.project.repo_url, &self.project.snapshot) {
@@ -117,8 +115,7 @@ impl Config {
     }
 }
 
-/// A CRAN-like package repository: a root URL that serves
-/// `src/contrib/PACKAGES.gz` and the source packages it lists.
+/// Root URL of a package repository with a CRAN `src/contrib` layout.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Repository {
     url: String,
@@ -126,7 +123,8 @@ pub struct Repository {
 }
 
 impl Repository {
-    /// The dated Posit Public Package Manager CRAN snapshot for `date`.
+    /// Creates a repository for the dated Posit Public Package Manager CRAN
+    /// snapshot on `date`.
     #[must_use]
     pub fn snapshot(date: &str) -> Self {
         Self {
@@ -135,9 +133,8 @@ impl Repository {
         }
     }
 
-    /// The repository at `url`. The URL is used exactly as written: nothing
-    /// is appended to it but `src/contrib` paths, and nothing is inferred
-    /// from its shape.
+    /// Creates a repository from a root URL, trimming only trailing slashes
+    /// and appending only `src/contrib` paths.
     #[must_use]
     pub fn at(url: &str) -> Self {
         Self {
@@ -146,28 +143,26 @@ impl Repository {
         }
     }
 
-    /// The repository root, which is the URL that R's `repos` option takes.
+    /// Returns the repository root URL (the value R's `repos` option accepts).
     #[must_use]
     pub fn url(&self) -> &str {
         &self.url
     }
 
-    /// The date of the snapshot, when `project.snapshot` selected this
-    /// repository.
+    /// Returns the snapshot date when configured via `project.snapshot`.
     #[must_use]
     pub fn snapshot_date(&self) -> Option<&str> {
         self.snapshot.as_deref()
     }
 
-    /// Whether the contents of the repository are known never to change.
-    /// Only a dated snapshot makes that promise; a `repo-url` may name a
-    /// fixed snapshot or a moving repository, and okr cannot tell which.
+    /// Checks whether the repository contents are fixed (true only for dated
+    /// snapshots, because a `repo-url` may point to a moving repository).
     #[must_use]
     pub const fn is_fixed(&self) -> bool {
         self.snapshot.is_some()
     }
 
-    /// The URL of the index of the source packages in the repository.
+    /// Returns the URL of the repository's `PACKAGES.gz` index.
     #[must_use]
     pub fn index_url(&self) -> String {
         format!("{}/src/contrib/PACKAGES.gz", self.url)
@@ -187,11 +182,11 @@ impl std::fmt::Display for Repository {
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct ProjectConfig {
     pub r_version: Option<String>,
-    /// The `YYYY-MM-DD` date of a Posit Public Package Manager CRAN snapshot.
+    /// `YYYY-MM-DD` date of a Posit Public Package Manager CRAN snapshot.
     pub snapshot: Option<String>,
     pub strict: bool,
-    /// The complete URL of a CRAN-like repository to use instead of a
-    /// `snapshot`. The two keys are mutually exclusive.
+    /// Complete root URL of a repository with a CRAN layout (mutually
+    /// exclusive with `snapshot`).
     pub repo_url: Option<String>,
 }
 
@@ -429,7 +424,7 @@ fn validate_snapshot(snapshot: &str) -> Result<()> {
             .all(|(index, byte)| matches!(index, 4 | 7) || byte.is_ascii_digit())
     {
         return Err(Error::Config(format!(
-            "project.snapshot must be the YYYY-MM-DD date of a Posit Public Package Manager CRAN snapshot, got `{snapshot}`; to use a repository that is identified in any other way, set project.repo-url to its complete URL instead"
+            "project.snapshot must be a YYYY-MM-DD Posit Public Package Manager CRAN snapshot date, got `{snapshot}`; for any other repository, set project.repo-url to its complete root URL instead"
         )));
     }
     Ok(())
@@ -475,7 +470,7 @@ fn validate_vendor_path(path: &Path) -> Result<()> {
             .any(|component| !matches!(component, std::path::Component::Normal(_)))
     {
         return Err(Error::Config(
-            "vendor.path must be a normalized project-relative directory".into(),
+            "vendor.path must be a normalized relative path inside the project".into(),
         ));
     }
     Ok(())
@@ -585,8 +580,7 @@ bibtex-guide = {{ url = "https://mirrors.mit.edu/CTAN/info/bibtex/tamethebeast.z
 
     #[test]
     fn repo_url_is_the_complete_repository_url_used_as_written() {
-        // None of these follows the dated layout of the public snapshots, and
-        // none of them is rewritten: only a trailing slash is dropped.
+        // Keep non-dated repository URLs verbatim, trimming only a trailing slash.
         for (written, root) in [
             (
                 "https://ppm.example.test/cran/2026-06-30+Y3JhbiwyOjQ1MjYyMTU7",
@@ -637,8 +631,7 @@ bibtex-guide = {{ url = "https://mirrors.mit.edu/CTAN/info/bibtex/tamethebeast.z
             message.contains("project.snapshot and project.repo-url cannot both be set"),
             "{message}"
         );
-        // The message names the URL that reads the same repository as the
-        // two keys once did together.
+        // The error shows the combined URL that replaces both keys.
         assert!(
             message.contains("`repo-url = \"https://ppm.example.test/cran/2026-06-30\"`"),
             "{message}"
@@ -716,8 +709,8 @@ bibtex-guide = {{ url = "https://mirrors.mit.edu/CTAN/info/bibtex/tamethebeast.z
             );
         }
 
-        // Serde's untagged-enum diagnostic folds the inner unknown-field error
-        // into "did not match any variant", but these remain hard failures.
+        // Serde's untagged enum wraps the inner unknown-field error as
+        // "did not match any variant", which still fails parsing.
         for input in [
             "[packages]\npkg = { git = \"host:path\", typo = true }",
             "[references]\nref = { git = \"host:path\", typo = true }",

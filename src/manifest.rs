@@ -1,4 +1,4 @@
-//! Human- and machine-readable manifests and agent discovery affordances.
+//! Markdown and JSON manifest generation and project file updates.
 
 use std::fs;
 use std::io::Write;
@@ -17,9 +17,9 @@ use crate::{Error, Result};
 pub const AGENTS_BEGIN: &str = "<!-- okr:begin -->";
 pub const AGENTS_END: &str = "<!-- okr:end -->";
 
-/// The `_manifest.json` schema version this release writes.
+/// JSON manifest schema version written by this release.
 ///
-/// Schema 1 carried an `artifact_digest` per entry; schema 2 keeps only the
+/// Schema 1 included `artifact_digest` on each entry; schema 2 keeps only the
 /// aggregate `tree_digest` that `okr verify` recomputes.
 pub const MANIFEST_SCHEMA: u32 = 2;
 
@@ -114,8 +114,8 @@ pub fn write_manifests(
     Ok(output)
 }
 
-/// Reconstruct the expected manifests from the lock and intact package
-/// metadata so `verify` also covers the generated files at the vendor root.
+/// Rebuilds expected manifests from `okr.lock` and vendored metadata so
+/// `verify` checks the generated files in the vendor directory.
 pub(crate) fn render_for_verification(
     config: &Config,
     lock: &Lockfile,

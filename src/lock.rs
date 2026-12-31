@@ -1,4 +1,4 @@
-//! Stable lockfile models, construction, and atomic serialization.
+//! Lockfile schema, deterministic serialization, and vendor verification.
 
 use std::fs;
 use std::io::Write;
@@ -13,12 +13,10 @@ use crate::resolve::{Resolution, ResolvedEntry, ResolvedSource};
 use crate::vendor::{VendorResult, VendoredEntry};
 use crate::{Error, Result};
 
-/// The `okr.lock` format version this release reads and writes.
+/// Lockfile format version read and written by this release.
 ///
-/// Version 1 recorded an `artifact-digest` per entry. Version 2 attests each
-/// entry with its aggregate `tree-digest` only. Version 3 drops the
-/// `generated` key: it held snapshot midnight or the Unix epoch, never the
-/// time the lock was written.
+/// Version 1 included `artifact-digest` on each entry. Version 2 keeps only
+/// `tree-digest`. Version 3 removes the `generated` timestamp placeholder.
 pub const LOCK_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,9 +74,8 @@ pub struct LockedReference {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum FetchMethod {
-    /// A direct download of the declared CRAN or `url::` archive. The name
-    /// predates zip support and is also recorded for a `.zip` URL, so the
-    /// lock format does not change with the archive format.
+    /// Direct download of a declared CRAN or `url::` archive (including `.zip`
+    /// URLs, keeping the lock format stable across archive types).
     Tarball,
     ForgeTarball,
     Gh,
@@ -86,7 +83,7 @@ pub enum FetchMethod {
 }
 
 impl FetchMethod {
-    /// The name recorded for this method in `okr.lock`.
+    /// Returns the serialized name recorded in `okr.lock`.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -167,10 +164,8 @@ impl Lockfile {
         }
     }
 
-    /// Report the version of an existing lock written in an older format.
-    ///
-    /// `sync` uses this to regenerate such a lock instead of failing on it.
-    /// A missing lock, or one in the current format, yields `None`.
+    /// Returns the format version if `path` contains an older lockfile, or
+    /// `None` if the lockfile is missing or uses the current format.
     pub fn outdated_version(path: &Path) -> Result<Option<u32>> {
         if !path.try_exists()? {
             return Ok(None);
@@ -270,8 +265,8 @@ fn read_lock(path: &Path) -> Result<String> {
     })
 }
 
-/// Read only the `version` key so a lock in an older format is recognized
-/// before its entries are parsed against the current schema.
+/// Reads only the `version` key so older lockfiles are detected before full
+/// schema parsing.
 fn outdated_version(contents: &str) -> Option<u32> {
     #[derive(Deserialize)]
     struct Header {
@@ -404,7 +399,8 @@ pub enum MismatchKind {
     LockOrder,
 }
 
-/// Recompute and verify each aggregate tree digest under the vendor root.
+/// Recomputes and verifies every tree digest and generated manifest under the
+/// vendor directory.
 pub fn verify_vendor(
     project_directory: &Path,
     config: &Config,
@@ -825,14 +821,13 @@ mod tests {
 
     #[test]
     fn the_lock_records_no_time() {
-        // Regression test for #84. A rebuilt lock must match byte for byte,
-        // so it has no time to record, and the `generated` placeholder that
-        // stood in for one is gone.
+        // Regression test for #84: deterministic rebuilds omit timestamps and
+        // reject the removed `generated` key.
         let encoded = example_lock().to_stable_toml().unwrap();
         assert!(!encoded.contains("generated"), "{encoded}");
         assert!(encoded.contains("snapshot = \"2026-06-30\"\n"), "{encoded}");
 
-        // The key is not accepted back in the current format either.
+        // The current format also rejects `generated`.
         let stale = encoded.replacen(
             "snapshot = ",
             "generated = \"2026-06-30T00:00:00Z\"\nsnapshot = ",

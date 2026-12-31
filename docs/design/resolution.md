@@ -4,96 +4,96 @@ icon: lucide/network
 
 # Resolution and acquisition
 
-Resolution freezes a declaration to an exact source plan. Acquisition obtains
-the bytes for that plan. `okr` keeps the two concerns separate so the lock can
-record both what was selected and how its source tree was produced.
+Resolution maps each declaration to a pinned source plan, and acquisition
+downloads or clones the bytes for that plan. okr separates these two steps so
+`okr.lock` records both what was selected and how its source tree was built.
 
 ## CRAN lookup
 
-For CRAN entries, `okr` reads the configured repository's
-`src/contrib/PACKAGES.gz` once per sync. A wildcard selects the indexed version;
-an explicit version is validated against the index and falls back to its
-archive URL in the same repository when superseded.
+For CRAN entries, okr reads the configured repository's
+`src/contrib/PACKAGES.gz` at most once per sync. A `"*"` wildcard selects the
+indexed version, while an explicit version is checked against the index and
+falls back to its archive URL in the same repository if superseded.
 
-The repository is either the dated public snapshot named by `project.snapshot`
-or the complete URL given as `project.repo-url`. A `repo-url` is used exactly
-as written: `okr` appends `src/contrib` paths and does not look for a date or
-any other convention in the URL. See
-[package repository](../guide/configuration.md#package-repository) for how to
-choose between the two.
+The repository is either the dated public snapshot set by `project.snapshot` or
+the complete root URL set by `project.repo-url`. okr uses `repo-url` verbatim:
+it appends only `src/contrib` paths and does not infer a date or layout
+convention from the URL. See
+[Package repository](../guide/configuration.md#package-repository) for details
+on choosing between the two settings.
 
-A snapshot is immutable, so its cached index is reused. Nothing guarantees
-that for a `repo-url`, so its index is read again in every online resolution
-and the cached copy is used only offline. If a wildcard then resolves to a
-different version than an up-to-date lock recorded, `sync` warns and locks the
-new version, as it does when a branch ref has moved.
+Because a dated `snapshot` does not change, okr reuses its cached index. A
+`repo-url` repository can change over time, so okr reads its index again on
+every online sync and uses the cached copy only in offline mode. If a `"*"`
+entry resolves to a different version than a current lock recorded, `okr sync`
+prints a warning and locks the new version, just as it does when a branch ref
+moves.
 
-When an index contains repeated records for one package, same-version records
-are accepted. If repeated records disagree, `okr` deterministically selects the
-greatest version using R's numeric package-version ordering.
+When an index contains repeated records for one package with the same version,
+okr accepts them. If repeated records disagree on the version, okr selects the
+highest version using R's numeric package version ordering.
 
-This is deliberately a metadata lookup. `okr` does not inspect `Imports`, solve
-constraints, or add undeclared packages.
+CRAN resolution looks up declared entries in `PACKAGES.gz` without reading
+`Imports`, solving constraints, or adding undeclared packages.
 
-## Freezing Git refs
+## Git ref resolution
 
-The resolution path depends on the declaration:
+okr resolves Git refs based on the declaration form, as shown in the following
+table:
 
 | Declaration | Online resolution |
 |---|---|
-| Full 40-character commit | Used directly; no ref lookup. |
-| Named tag, branch, or abbreviated commit | `git ls-remote`, with a public-forge API fallback where available. |
-| Omitted ref | Resolve the remote default branch and warn that it is movable. |
-| GitHub `@*release` | Resolve the latest release through `gh`, `GITHUB_TOKEN`, or anonymous REST. |
+| Full 40-character commit | Used directly without a ref lookup. |
+| Named tag, branch, or abbreviated commit | `git ls-remote`, with a public forge API fallback where available. |
+| Omitted ref | Resolve the remote default branch and warn that it can move. |
+| GitHub `@*release` | Resolve the latest published release through `gh`, `GITHUB_TOKEN`, or anonymous REST. |
 | Offline remote | Reuse the matching commit from the prior lock. |
 
-Regardless of the input form, the completed lock records the full commit. A
-branch warning is about the next online resolution, not ambiguity in the
-current lock.
+Regardless of the input form, `okr.lock` records the full 40-character commit
+SHA. The current lock pins that commit, while a branch warning notes that a
+later online resolution can move to a newer commit.
 
-## Choosing an acquisition method
+## Acquisition methods
 
-`okr` uses the fastest applicable authenticated method and records the actual
-choice as provenance.
+okr picks the fastest applicable authenticated method and records the method
+that succeeded as provenance in `okr.lock`:
 
 | Source situation | Typical method |
 |---|---|
 | CRAN or direct URL | Verified HTTP download of a gzip tarball or zip archive |
 | Public GitHub, GitLab, Bitbucket, or Codeberg repository | Forge archive at the resolved commit |
 | Private GitHub repository | Authenticated `gh` archive download when available |
-| Arbitrary or self-hosted Git remote | Shallow Git clone, with `core.autocrlf=false` |
-| Archive download that cannot be used | Git clone fallback |
+| Self-hosted or custom Git remote | Shallow Git clone with `core.autocrlf=false` |
+| Archive download that fails | Git clone fallback |
 
 Clone fallback verifies that `HEAD` equals the resolved commit and removes Git
-metadata. The user's Git configuration, SSH keys, and credential helpers remain
-in control; `okr` has no credential database.
+metadata. okr uses your existing Git configuration, SSH keys, and credential
+helpers without storing credentials.
 
 ## Cache and offline replay
 
-HTTP artifacts enter the content-addressed cache only after their SHA-256 has
-been verified. Hits are reverified before use and files are committed through a
-temporary-file rename.
+HTTP downloads enter the SHA-256 cache only after their digest is verified. okr
+reverifies cache hits before use and commits new files by writing a temporary
+file and renaming it into place.
 
-A clone-produced tree has no upstream tarball to replay. After pruning it,
-`okr` creates a normalized gzip tarball with sorted paths, zero timestamps and
-ownership, and normalized modes. That archive becomes the cached artifact for
-later offline syncs.
+A cloned tree has no upstream tarball to replay. After pruning it, okr writes a
+normalized gzip tarball with sorted paths, zero timestamps and ownership, and
+normalized file modes. That archive is cached for later offline syncs.
 
-Offline mode permits only prior lock resolutions and verified cache hits. It
-never silently changes from an archive to a clone or contacts a host to refresh
-a ref.
+Offline mode relies strictly on prior lock resolutions and verified cache hits,
+without switching from an archive to a clone or contacting remote hosts.
 
 ## Safe extraction and replacement
 
-`okr` recognizes gzip tarballs and zip archives by their leading bytes, so
-every acquisition path shares one extraction routine and the same checks.
-Archives must contain entries below one safe top-level directory.
-Absolute paths, `..` traversal, hard links, and special files are rejected,
-and zip entries must be stored or deflate-compressed.
-Symbolic links from archives and clones are materialized as regular files
-containing their exact link-target bytes. PAX global metadata records are
-ignored when detecting the archive's top-level directory.
+okr detects gzip tarballs and zip archives from their leading bytes, so every
+acquisition path uses one shared extraction routine and the same safety checks.
+Archives must contain entries under one top-level directory. okr rejects
+absolute paths, `..` traversal, hard links, and special files, and requires zip
+entries to be stored or compressed with deflate. Symbolic links from archives
+and clones are written as regular files containing their link target bytes. PAX
+global metadata records are ignored when detecting the archive's top-level
+directory.
 
-The extracted tree is pruned according to its package or reference kind, then
-written through a sibling temporary directory and renamed into place. A failed
-sync does not intentionally expose a half-written entry as a successful result.
+okr prunes the extracted tree according to its entry kind, writes it through a
+sibling temporary directory, and renames it into place. If a sync fails before
+replacement completes, the existing vendor directory stays unchanged.

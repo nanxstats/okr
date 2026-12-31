@@ -4,15 +4,18 @@ icon: lucide/settings-2
 
 # Configuration
 
-`okr.toml` declares the source context for one project. It is intended to be
-reviewed and committed. All paths are resolved relative to the directory that
-contains the configuration file, including when `--config` selects a file
-outside the current directory.
+`okr.toml` declares the source context for one project and is meant to be
+reviewed and committed. okr resolves all paths relative to the directory that
+contains `okr.toml`, including when you pass `--config` to select a file outside
+the current directory.
 
-Unknown keys are hard errors at every level. This makes misspelled settings
-fail immediately instead of silently changing reproducibility.
+Unknown keys cause an error at every level so misspelled settings fail
+immediately.
 
 ## Complete example
+
+The following example shows the available sections and entry formats in
+`okr.toml`:
 
 ```toml
 [project]
@@ -46,63 +49,63 @@ tamethebeast = { url = "https://mirrors.mit.edu/CTAN/info/bibtex/tamethebeast.zi
 
 ## Project settings
 
+The `[project]` table accepts the following keys:
+
 | Key | Default | Meaning |
 |---|---|---|
-| `r-version` | unset | Exact R runtime expected by the project harness; advisory only. |
-| `snapshot` | unset | `YYYY-MM-DD` date of the Posit (Public) Package Manager CRAN snapshot that CRAN packages are resolved from. |
-| `strict` | `false` | Make installed-library version mismatches fail `sync`, `status`, and `verify` with exit code 4. |
-| `repo-url` | unset | Complete URL of any other CRAN-like repository to resolve CRAN packages from, used exactly as written. Cannot be combined with `snapshot`. |
+| `r-version` | unset | Expected R runtime version for the project harness (advisory only). |
+| `snapshot` | unset | `YYYY-MM-DD` date of the Posit (Public) Package Manager CRAN snapshot used to resolve CRAN packages. |
+| `strict` | `false` | Make installed library version mismatches fail `sync`, `status`, and `verify` with exit code 4. |
+| `repo-url` | unset | Complete root URL of any other repository with a CRAN layout, used verbatim. Cannot be combined with `snapshot`. |
 
-`r-version` uses R's exact `major.minor.patch` form, such as `4.5.1`. When it
-is set, `okr sync` and `okr status` compare it with the version reported by the
-`Rscript` on `PATH` and warn when they differ. The field records the runtime
-the project or evaluation harness is intended to use; it does not select,
-install, or strictly verify R, and it does not affect package source
-resolution.
+`r-version` uses R's `major.minor.patch` format, such as `4.5.1`. When you set
+it, `okr sync` and `okr status` compare it with the version reported by
+`Rscript` on `PATH` and warn if they differ. This setting is advisory: okr
+records it for your project or evaluation harness without selecting,
+installing, or strictly verifying R, and without affecting package resolution.
 
-`okr init` runs the `Rscript` on `PATH` read-only from the project directory
-and records its version when detection succeeds. If R is absent or unavailable,
-initialization still succeeds and omits the optional field. Edit or remove the
-generated value when the intended harness differs from the environment used
-for initialization. `okr` never substitutes the latest stable R release from
-CRAN because that does not describe the project's actual runtime.
+`okr init` runs `Rscript` from `PATH` in the project directory without
+modifying R state and records its version if detection succeeds. If R is absent
+or unavailable, initialization succeeds and omits the optional field. Edit or
+remove the generated value if your target harness uses a different R version
+(okr never substitutes CRAN's latest stable R release because that may not
+match your runtime).
 
 ## Package repository
 
-CRAN packages are resolved from one repository. A configuration that declares
-a CRAN package selects it with exactly one of `snapshot` and `repo-url`; a
-remote-only configuration may omit both.
+okr resolves CRAN packages from one repository. If your configuration declares
+a CRAN package, select a repository with either `snapshot` or `repo-url`. A
+configuration with only remote sources can omit both.
 
-### A dated public snapshot
+### Dated public snapshot
 
-`snapshot` is the short form for the public default. `snapshot = "2026-06-30"`
-reads the repository
+`snapshot` is shorthand for the public Posit Package Manager CRAN archive.
+Setting `snapshot = "2026-06-30"` resolves packages from
 `https://packagemanager.posit.co/cran/2026-06-30`.
 
-`okr init` fills `snapshot` with the latest available exact date found in a
-bounded 14-day search. It never writes a moving `latest` alias. The date
-determines which versions `"*"` CRAN declarations resolve to. To target a
-specific snapshot, replace the generated value with the desired `YYYY-MM-DD`
-date and run `okr sync` again; `okr` will refresh the lockfile and vendored
-sources for the edited configuration.
+`okr init` sets `snapshot` to the latest available date found within a 14-day
+search window and does not write a moving `latest` alias. This date determines
+which versions `"*"` CRAN declarations resolve to. To target a specific
+snapshot, replace the generated date with your chosen `YYYY-MM-DD` date and run
+`okr sync` again so okr refreshes the lockfile and vendored sources.
 
 ### Any other repository
 
-Use `repo-url` for a repository that is not a dated public snapshot: a
-self-hosted Package Manager, an internal CRAN-like repository, a CRAN mirror,
-or a repository on the local filesystem. Set it to the complete repository
-URL, which is the value R's `repos` option takes, and remove `snapshot`:
+Use `repo-url` for a repository other than a dated public snapshot: a
+self-hosted Package Manager, an internal repository with a CRAN layout, a CRAN
+mirror, or a local filesystem repository. Set `repo-url` to the complete
+repository root URL (the value R's `repos` option accepts) and remove
+`snapshot`:
 
 ```toml
 [project]
 repo-url = "https://ppm.example.com/cran/2026-06-30+Y3JhbiwyOjQ1MjYyMTU7"
 ```
 
-`okr` uses the URL exactly as written. It reads
-`<repo-url>/src/contrib/PACKAGES.gz` and the package archives below
-`<repo-url>/src/contrib/`, and it derives nothing from the shape of the URL.
-The repository does not have to be dated, and its path does not have to
-follow any naming convention:
+okr uses the URL verbatim. It reads `<repo-url>/src/contrib/PACKAGES.gz` and
+the package archives under `<repo-url>/src/contrib/`, without inferring a date
+or layout convention from the URL. The following table shows valid `repo-url`
+values:
 
 | Repository | `repo-url` |
 |---|---|
@@ -112,96 +115,95 @@ follow any naming convention:
 | CRAN mirror | `https://cloud.r-project.org` |
 | Local repository | `file:///srv/cran-mirror` |
 
-The URL must use `https://`, `http://`, or `file://`, and it must be the
-repository root rather than its `src/contrib` directory. It cannot contain
-whitespace, a query, or a fragment.
+The URL must use `https://`, `http://`, or `file://`, point to the repository
+root rather than `src/contrib`, and contain no whitespace, query, or fragment.
 
-`snapshot` and `repo-url` cannot be combined, because `okr` does not append
-the snapshot date to the URL. A configuration that sets both is rejected with
-the `repo-url` to write instead. For example, `snapshot = "2026-06-30"` with
-`repo-url = "https://ppm.example.com/cran"` becomes
-`repo-url = "https://ppm.example.com/cran/2026-06-30"`.
+You cannot set both `snapshot` and `repo-url`, because okr does not append the
+snapshot date to `repo-url`. If a configuration sets both, okr returns an error
+showing the combined `repo-url` to use. For example, write
+`repo-url = "https://ppm.example.com/cran/2026-06-30"` rather than setting
+`snapshot = "2026-06-30"` alongside `repo-url = "https://ppm.example.com/cran"`.
 
 ### Fixed and moving repositories
 
-A `snapshot` never changes, so `okr` caches its package index and reuses it.
+Because a dated `snapshot` does not change, okr caches its package index and
+reuses it.
 
-`okr` cannot tell whether a `repo-url` names a fixed snapshot or a repository
-that moves, such as a CRAN mirror or a `latest` alias. It therefore reads the
-index again whenever an online sync resolves sources, and keeps the most
-recent copy in the cache for `--offline`. For a fixed repository this changes
-nothing.
+okr cannot tell whether a `repo-url` points to a fixed snapshot or a moving
+repository such as a CRAN mirror or a `latest` alias. It reads the index again
+on every online sync that resolves sources, and keeps the latest copy in the
+cache for `--offline`. For a fixed repository, this produces the same result.
 
-For a moving repository, `"*"` resolves to the version the index lists at
-that moment. The lock still records the exact version, URL, and tree digest,
-and `okr verify` attests them. A later sync that has to resolve again, for
-example after a configuration change or in a fresh checkout without the
-vendor tree, may select a newer version. When it replaces a version recorded
-in an up-to-date lock, `sync` prints a warning and locks the new version. To
-keep later syncs on the same versions, point `repo-url` at a fixed snapshot,
-declare explicit versions, or rebuild with `okr sync --offline` from the
-cache.
+For a moving repository, `"*"` resolves to the version listed in the index at
+that time. `okr.lock` records the resolved version, URL, and tree digest, and
+`okr verify` checks them. A later sync that resolves again, such as after a
+configuration change or in a fresh checkout without the vendor tree, can select
+a newer version. If it replaces a version recorded in a current lockfile,
+`okr sync` prints a warning and locks the new version. To keep later syncs on
+the same versions, point `repo-url` at a fixed snapshot, declare explicit
+versions, or rebuild from the cache with `okr sync --offline`.
 
 ## Vendor settings
 
+The `[vendor]` table accepts the following keys:
+
 | Key | Default | Meaning |
 |---|---|---|
-| `path` | `"deps-src"` | Normalized project-relative destination directory. Absolute paths and `..` are rejected. |
-| `include-tests` | `true` | Keep package test suites unless an entry overrides the setting. |
+| `path` | `"deps-src"` | Normalized relative destination directory inside the project. Absolute paths and `..` are rejected. |
+| `include-tests` | `true` | Keep package test suites unless an entry overrides this setting. |
 | `exclude` | `[]` | Additional case-insensitive glob patterns applied to every entry. |
-| `gitignore` | `true` | Ensure the vendor directory has a root-relative entry in `.gitignore`. |
+| `gitignore` | `true` | Manage a root-relative entry for the vendor directory in `.gitignore`. |
 
-Package sources receive R-specific default pruning before the additional
-exclude patterns are applied. Reference repositories retain everything except
-version-control metadata by default. See [source declarations](sources.md#pruning)
-for the exact behavior.
+By default, okr applies R package pruning rules to packages before adding your
+`exclude` patterns, while reference repositories exclude only version control
+metadata. For details, see [Pruning](sources.md#pruning).
 
-Set `gitignore = false` when the vendored sources should be committed, such as
-in a sealed benchmark repository. If `init` already added `/deps-src/`, remove
-that line from `.gitignore` yourself; disabling management does not delete an
-existing entry. The lockfile still makes tree drift detectable.
+Set `gitignore = false` if you want to commit the vendored sources, such as in
+a self-contained benchmark repository. If `okr init` already added
+`/deps-src/` to `.gitignore`, remove that line manually; setting
+`gitignore = false` stops future edits without deleting existing lines.
+`okr verify` detects tree drift whether or not you commit the vendor directory.
 
 ## Manifest settings
 
+The `[manifest]` table accepts the following key:
+
 | Key | Default | Meaning |
 |---|---|---|
-| `agents-file` | `false` | Opt in to a managed pointer to the source manifest in `AGENTS.md`. |
+| `agents-file` | `false` | Manage a pointer to the source manifest in `AGENTS.md`. |
 
-By default, `okr` leaves `AGENTS.md` entirely under project control. Set
-`agents-file = true` to maintain an `okr` marker block in that file. Only text
-between `<!-- okr:begin -->` and `<!-- okr:end -->` is replaced; existing
-instructions outside the block are preserved.
+By default, okr does not edit `AGENTS.md`. Set `agents-file = true` to maintain
+an okr marker block in that file. okr replaces only the text between
+`<!-- okr:begin -->` and `<!-- okr:end -->` and preserves all other content.
 
-Setting the option back to `false` disables future updates but does not remove
-an existing block. Remove the block once after disabling it if it is no longer
-wanted.
+Setting `agents-file = false` disables future updates without removing an
+existing block. Delete the block manually if you no longer want it.
 
 ## Entry values
 
 `[packages]` and `[references]` map a safe directory name to either a string or
-a table. Entry names may contain ASCII letters, digits, `.`, `_`, and `-`;
-package names must start with a letter. A name cannot occur in both sections.
+a table. Entry names may contain ASCII letters, digits, `.`, `_`, and `-`, and
+package names must start with a letter. A name cannot appear in both sections.
 
-The table form accepts exactly one of `spec`, `git`, or `url`, where `url`
-names an HTTP(S) `.tar.gz`, `.tgz`, or `.zip` archive, plus these optional
-keys:
+The table form accepts one of `spec`, `git`, or `url` (an HTTP or HTTPS
+`.tar.gz`, `.tgz`, or `.zip` archive), along with the following optional keys:
 
 | Key | Meaning |
 |---|---|
-| `ref` | Branch, tag, or commit, when not already present in `spec`. |
+| `ref` | Branch, tag, or commit, when not already specified in `spec`. |
 | `sha256` | Required 64-character SHA-256 of the downloaded archive for `url` sources; invalid for other sources. |
 | `exclude` | Extra case-insensitive globs for this entry. |
-| `include-tests` | Per-package override of `vendor.include-tests`. |
+| `include-tests` | Override of `vendor.include-tests` for this package. |
 
 For all supported string forms and examples, see
-[source declarations](sources.md).
+[Source declarations](sources.md).
 
-## Editing with `okr add`
+## Edit configuration with okr add
 
-`okr add` uses a format-preserving TOML editor. It retains comments and layout,
-creates a missing `[packages]` or `[references]` table, and refuses to replace
-an existing entry. Edit table-only options such as a direct URL digest or
-per-entry pruning rules in `okr.toml` yourself.
+`okr add` edits `okr.toml` while preserving comments and formatting. It creates
+`[packages]` or `[references]` if missing, and exits with an error if the entry
+already exists. For options available only in table form, such as a direct URL
+SHA-256 pin or entry exclusion rules, edit `okr.toml` directly.
 
-After any declaration or pruning change, run `okr sync` to produce a new lock
-and source tree.
+After changing any declaration or exclusion rule, run `okr sync` to update the
+lockfile and vendor tree.

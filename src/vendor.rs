@@ -1,4 +1,4 @@
-//! Deterministic source extraction, pruning, and replacement.
+//! Deterministic source extraction, pruning, and atomic directory replacement.
 
 use std::collections::BTreeSet;
 use std::env;
@@ -118,7 +118,7 @@ fn vendor_inner(
 
     progress.begin(Phase::Vendor, resolution.entries.len());
     for entry in &resolution.entries {
-        // Whatever vendoring this entry fetches is reported against it.
+        // Attribute downloads during vendoring to this entry.
         let fetcher = &fetcher.for_task(progress.task(&entry.name));
         let destination = staging.path().join(&entry.name);
         let vendored = vendor_entry(
@@ -218,8 +218,7 @@ fn vendor_entry(
     })
 }
 
-/// What was vendored and how it was acquired, as the short clause shown for
-/// a finished source.
+/// Formats the short status clause shown after vendoring a source.
 fn vendored_outcome(
     entry: &ResolvedEntry,
     version: Option<&str>,
@@ -301,9 +300,8 @@ fn acquire_git(
     archive_url: Option<&str>,
     github: Option<&GithubRepository>,
 ) -> Result<Acquisition> {
-    // Replay the locked fetch method. Each method has its own cache key, so a
-    // cached artifact is found without a digest and offline rebuilds never
-    // switch methods.
+    // Replay the locked fetch method through its own cache key so rebuilds do
+    // not switch methods.
     if let Some(method) = entry.preferred_fetch_method {
         match method {
             FetchMethod::ForgeTarball => {
@@ -430,7 +428,7 @@ fn acquire_with_gh(
         .put_bytes(&format!("gh:{endpoint}"), &bytes, None)
 }
 
-/// Find a GitHub API archive for this commit cached by any access tier.
+/// Looks up a cached GitHub API archive for `commit` across access tiers.
 fn cached_github_api_tarball(
     fetcher: &Fetcher,
     github: &GithubRepository,
@@ -530,20 +528,20 @@ fn clone_source(
     Ok(Acquisition::Clone { directory })
 }
 
-/// The archive container formats `okr` can extract.
+/// Supported archive container formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ArchiveFormat {
-    /// A gzip-compressed tar archive: CRAN and `url::` tarballs, forge and
-    /// GitHub API archives, and the normalized clone cache.
+    /// Gzip-compressed tar archive (CRAN, `url::` tarballs, forge archives,
+    /// GitHub API archives, and normalized clone cache entries).
     GzipTarball,
-    /// A zip archive declared through a `url::` source.
+    /// Zip archive declared through a `url::` source.
     Zip,
 }
 
 impl ArchiveFormat {
-    /// Identify an archive by its leading bytes rather than by a file name.
-    /// Cached artifacts carry no extension, and sniffing also produces a clear
-    /// error when a server answers with something other than an archive.
+    /// Detects the archive format from its leading bytes, because cached
+    /// artifacts have no file extension and servers can return non-archive
+    /// responses such as HTML error pages.
     fn detect(path: &Path) -> Result<Self> {
         let mut magic = Vec::with_capacity(4);
         File::open(path)?.take(4).read_to_end(&mut magic)?;
@@ -559,8 +557,8 @@ impl ArchiveFormat {
     }
 }
 
-/// Extract an archive of any supported format below `destination`, removing
-/// its single wrapper directory.
+/// Extracts an archive of any supported format into `destination` and strips
+/// its single top-level directory.
 fn extract_archive(archive_path: &Path, destination: &Path) -> Result<()> {
     match ArchiveFormat::detect(archive_path)? {
         ArchiveFormat::GzipTarball => extract_tarball(archive_path, destination),
@@ -568,11 +566,8 @@ fn extract_archive(archive_path: &Path, destination: &Path) -> Result<()> {
     }
 }
 
-/// The wrapper directory and file set shared by every entry of one archive.
-///
-/// Tar and zip extraction both route their entries through this type so the
-/// wrapper-stripping rule, path safety checks, and duplicate detection are
-/// identical across formats.
+/// Shared wrapper directory and file set for tar and zip extraction, ensuring
+/// identical path safety checks, wrapper stripping, and duplicate detection.
 #[derive(Debug, Default)]
 struct ArchiveLayout {
     wrapper: Option<OsString>,
@@ -580,8 +575,8 @@ struct ArchiveLayout {
 }
 
 impl ArchiveLayout {
-    /// Validate an entry path and return it relative to the wrapper
-    /// directory. The wrapper directory entry itself yields `None`.
+    /// Validates an entry path and strips the wrapper directory, returning
+    /// `None` for the wrapper directory itself.
     fn relative(&mut self, path: &Path, is_directory: bool) -> Result<Option<PathBuf>> {
         let mut components = path.components();
         let Some(first) = components.next() else {
@@ -620,7 +615,7 @@ impl ArchiveLayout {
         Ok(Some(relative))
     }
 
-    /// Record a file beneath the wrapper directory, rejecting duplicates.
+    /// Records a file beneath the wrapper directory and rejects duplicates.
     fn record_file(&mut self, relative: &Path) -> Result<()> {
         if self.files.insert(relative.to_path_buf()) {
             Ok(())
@@ -632,7 +627,7 @@ impl ArchiveLayout {
         }
     }
 
-    /// Require that the archive produced at least one file.
+    /// Checks that the archive produced at least one file.
     fn finish(self) -> Result<()> {
         if self.files.is_empty() {
             return Err(invalid_archive("archive contains no files"));
@@ -704,9 +699,8 @@ fn extract_zip(archive_path: &Path, destination: &Path) -> Result<()> {
             fs::create_dir_all(output)?;
             continue;
         }
-        // A zip symbolic link stores its target as the entry content, so
-        // copying the content materializes the link exactly as tar
-        // extraction does.
+        // Zip symlinks store their target path as entry content, matching tar
+        // symlink materialization.
         layout.record_file(&relative)?;
         if let Some(parent) = output.parent() {
             fs::create_dir_all(parent)?;
@@ -775,7 +769,7 @@ fn copy_pruned(source: &Path, destination: &Path, excludes: &GlobSet) -> Result<
             return Err(Error::Io(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!(
-                    "source contains unsupported non-file entry {}",
+                    "source contains unsupported entry (not a regular file): {}",
                     dir_entry.path().display()
                 ),
             )));
