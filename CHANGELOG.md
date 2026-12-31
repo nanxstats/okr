@@ -2,6 +2,14 @@
 
 ## okr (development)
 
+### Documentation
+
+- Revise documentation, code comments, CLI help text, and user-facing messages
+  to follow the Google Developer Documentation Style Guide, remove model
+  writing tics, and reduce unnecessary hyphenation (#90). Also replace
+  parenthetical plurals in CLI output with singular/plural nouns and fix
+  literal `\\[references\\]` escaping in `okr add --help`.
+
 ### Dependencies
 
 - Upgrade `walkdir` from 2.5.0 to 3.1.1 (#89).
