@@ -7,7 +7,7 @@ use std::io::{self, BufReader, Read};
 use std::path::{Component, Path};
 
 use sha2::{Digest, Sha256};
-use walkdir::WalkDir;
+use walkdir::cursor::Cursor;
 
 use crate::{Error, Result};
 
@@ -29,8 +29,11 @@ pub fn sha256_bytes(bytes: impl AsRef<[u8]>) -> String {
 
 /// Hash a file without loading it all into memory.
 pub fn sha256_file(path: &Path) -> Result<String> {
-    let file = File::open(path)?;
-    let mut reader = BufReader::new(file);
+    sha256_reader(File::open(path)?)
+}
+
+fn sha256_reader(reader: impl Read) -> Result<String> {
+    let mut reader = BufReader::new(reader);
     let mut hasher = Sha256::new();
     let mut buffer = [0_u8; 64 * 1024];
     loop {
@@ -50,26 +53,31 @@ pub fn sha256_file(path: &Path) -> Result<String> {
 /// separators never enter the digest.
 pub fn tree_digest(root: &Path) -> Result<TreeDigest> {
     let mut files = BTreeMap::new();
-    for entry in WalkDir::new(root).follow_links(false) {
+    let mut cursor = Cursor::builder()
+        .min_depth(1)
+        .follow_links(false)
+        .build(root);
+    while let Some(entry) = cursor.next() {
         let entry = entry.map_err(walk_error)?;
-        if entry.path() == root || entry.file_type().is_dir() {
+        let dir_entry = entry.dir_entry();
+        if dir_entry.file_type().is_dir() {
             continue;
         }
-        if !entry.file_type().is_file() {
+        if !dir_entry.file_type().is_file() {
             return Err(Error::Io(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!(
                     "source tree contains unsupported non-file entry {}",
-                    entry.path().display()
+                    dir_entry.path().display()
                 ),
             )));
         }
-        let relative = entry
-            .path()
-            .strip_prefix(root)
-            .map_err(|error| Error::Io(io::Error::new(io::ErrorKind::InvalidData, error)))?;
-        let normalized = normalize_relative_path(relative)?;
-        let file_digest = sha256_file(entry.path())?;
+        let normalized = normalize_relative_path(dir_entry.relative_path())?;
+        let file = match entry.parent() {
+            Some(parent) => parent.open_file(dir_entry.file_name())?,
+            None => File::open(dir_entry.path())?,
+        };
+        let file_digest = sha256_reader(file)?;
         files.insert(normalized, file_digest);
     }
 
@@ -127,8 +135,12 @@ fn normalize_relative_path(path: &Path) -> Result<String> {
     Ok(normalized)
 }
 
-fn walk_error(error: walkdir::Error) -> Error {
-    Error::Io(io::Error::other(error))
+pub(crate) fn walk_error(error: walkdir::Error) -> Error {
+    if let Some(inner) = error.io_error() {
+        Error::Io(io::Error::new(inner.kind(), format!("{error}: {inner}")))
+    } else {
+        Error::Io(io::Error::from(error))
+    }
 }
 
 fn encode_hex(bytes: &[u8]) -> String {
@@ -222,5 +234,22 @@ mod tests {
         symlink("target", directory.path().join("link")).unwrap();
         let error = tree_digest(directory.path()).unwrap_err();
         assert!(error.to_string().contains("unsupported non-file"));
+    }
+
+    #[test]
+    fn missing_root_preserves_io_error_kind_and_cause() {
+        let directory = tempdir().unwrap();
+        let missing = directory.path().join("missing");
+        let error = tree_digest(&missing).unwrap_err();
+        let crate::Error::Io(io_error) = error else {
+            panic!("expected I/O error, got {error:?}");
+        };
+        assert_eq!(io_error.kind(), std::io::ErrorKind::NotFound);
+        let message = io_error.to_string();
+        assert!(message.contains(&missing.display().to_string()));
+        assert!(
+            !message.ends_with("i/o error for operation"),
+            "walk error should keep the underlying OS cause: {message}"
+        );
     }
 }

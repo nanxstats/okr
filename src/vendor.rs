@@ -10,10 +10,10 @@ use std::path::{Component, Path, PathBuf};
 use flate2::read::GzDecoder;
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use tempfile::{Builder as TempBuilder, TempDir};
-use walkdir::WalkDir;
+use walkdir::cursor::Cursor;
 
 use crate::config::{Config, EntryKind};
-use crate::digest::{TreeDigest, tree_digest};
+use crate::digest::{TreeDigest, tree_digest, walk_error};
 use crate::fetch::{CachedArtifact, Fetcher};
 use crate::hosttools::HostTools;
 use crate::lock::FetchMethod;
@@ -757,54 +757,48 @@ fn build_excludes(
 }
 
 fn copy_pruned(source: &Path, destination: &Path, excludes: &GlobSet) -> Result<()> {
-    enum SourceContent {
-        File(PathBuf),
-        SymbolicLink(Vec<u8>),
-    }
-
     fs::create_dir_all(destination)?;
-    let mut paths = Vec::new();
-    for entry in WalkDir::new(source).follow_links(false) {
-        let entry = entry.map_err(|error| Error::Io(io::Error::other(error)))?;
-        if entry.path() == source || entry.file_type().is_dir() {
+    let mut cursor = Cursor::builder()
+        .min_depth(1)
+        .follow_links(false)
+        .sort_by_file_name()
+        .build(source);
+    while let Some(entry) = cursor.next() {
+        let entry = entry.map_err(walk_error)?;
+        let dir_entry = entry.dir_entry();
+        let file_type = dir_entry.file_type();
+        if file_type.is_dir() {
             continue;
         }
-        let relative = entry
-            .path()
-            .strip_prefix(source)
-            .map_err(|error| Error::Io(io::Error::new(io::ErrorKind::InvalidData, error)))?;
-        let normalized = normalized_path(relative)?;
-        let content = if entry.file_type().is_file() {
-            SourceContent::File(entry.path().to_owned())
-        } else if entry.file_type().is_symlink() {
-            SourceContent::SymbolicLink(symbolic_link_bytes(entry.path())?)
-        } else {
+        let normalized = normalized_path(dir_entry.relative_path())?;
+        if !file_type.is_file() && !file_type.is_symlink() {
             return Err(Error::Io(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!(
                     "source contains unsupported non-file entry {}",
-                    entry.path().display()
+                    dir_entry.path().display()
                 ),
             )));
-        };
-        paths.push((normalized, content));
-    }
-    paths.sort_by(|left, right| left.0.cmp(&right.0));
-    for (relative, content) in paths {
-        if excludes.is_match(&relative) {
+        }
+        if excludes.is_match(&normalized) {
             continue;
         }
-        let target = relative
+        let target = normalized
             .split('/')
             .fold(destination.to_path_buf(), |path, part| path.join(part));
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
         }
-        match content {
-            SourceContent::File(source_file) => {
-                fs::copy(source_file, target)?;
-            }
-            SourceContent::SymbolicLink(link_target) => fs::write(target, link_target)?,
+        if file_type.is_file() {
+            let mut source_file = match entry.parent() {
+                Some(parent) => parent.open_file(dir_entry.file_name())?,
+                None => File::open(dir_entry.path())?,
+            };
+            let mut target_file = File::create(target)?;
+            io::copy(&mut source_file, &mut target_file)?;
+        } else {
+            let link_target = symbolic_link_bytes(dir_entry.path())?;
+            fs::write(target, link_target)?;
         }
     }
     Ok(())
@@ -1838,8 +1832,7 @@ mod tests {
     fn copy_fixture_tree(source: &Path, destination: &Path) {
         for entry in walkdir::WalkDir::new(source) {
             let entry = entry.unwrap();
-            let relative = entry.path().strip_prefix(source).unwrap();
-            let target = destination.join(relative);
+            let target = destination.join(entry.relative_path());
             if entry.file_type().is_dir() {
                 fs::create_dir_all(target).unwrap();
             } else {

@@ -727,8 +727,7 @@ fn fixture_path(relative: &str) -> PathBuf {
 fn copy_tree(source: &Path, destination: &Path) {
     for entry in walkdir::WalkDir::new(source) {
         let entry = entry.unwrap();
-        let relative = entry.path().strip_prefix(source).unwrap();
-        let target = destination.join(relative);
+        let target = destination.join(entry.relative_path());
         if entry.file_type().is_dir() {
             fs::create_dir_all(target).unwrap();
         } else {
