@@ -23,13 +23,6 @@ version from the main branch, run the following command:
 cargo install --git https://github.com/nanxstats/okr.git
 ```
 
-Verify the installation:
-
-```console
-$ okr --version
-okr 0.1.14
-```
-
 ## Runtime tools
 
 okr does not require R or Git at runtime for CRAN and HTTP archive sources. The
