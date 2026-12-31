@@ -4,7 +4,8 @@
 
 ### Dependencies
 
-- Upgrade `walkdir` from 2.5.0 to 3.1.1, with no new transitive dependencies.
+- Upgrade `walkdir` from 2.5.0 to 3.1.1 (#89). The upgrade adds no new
+  transitive dependencies.
 
   `walkdir` 3 traverses directories through open directory handles (`openat`
   and `fstatat` on Unix, and equivalent calls on Windows) so directory
