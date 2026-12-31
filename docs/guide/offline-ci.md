@@ -4,11 +4,13 @@ icon: lucide/shield-check
 
 # Offline and CI workflows
 
-`okr` separates acquisition from verification. Run an online sync once to
-populate the content-addressed cache, then rebuild or attest the same source
-context without network access.
+okr separates downloading from verification. Run `okr sync` online once to
+populate the local cache, then rebuild or verify the same source tree without
+network access.
 
 ## Warm the cache online
+
+Set `OKR_CACHE_DIR` if you want a shared cache directory, then run `okr sync`:
 
 ```console
 export OKR_CACHE_DIR=/srv/okr-cache
@@ -16,94 +18,95 @@ okr sync
 ```
 
 The cache stores downloaded archives by SHA-256 and indexes them by source, so
-a locked entry is replayed through its recorded fetch method. A source acquired
-by cloning is pruned and converted to a normalized archive so it can also be
-replayed offline. Cache hits are rehashed before use.
+okr replays each locked entry with its recorded fetch method. For a source
+fetched by cloning, okr prunes the tree and stores a normalized tarball so it
+can be replayed offline too. Cache hits are rehashed before use.
 
 Keep `okr.toml`, `okr.lock`, and the cache together when preparing an offline
-environment. The prior lock supplies frozen commits for remote declarations;
-the cache supplies their exact artifacts.
+environment. The lockfile supplies the frozen commits for remote declarations,
+and the cache supplies their archives.
 
 ## Rebuild without network access
+
+Point `OKR_CACHE_DIR` at the populated cache and run `okr sync --offline`:
 
 ```console
 export OKR_CACHE_DIR=/srv/okr-cache
 okr sync --offline
 ```
 
-Offline mode does not download, query an API, run `git ls-remote`, or clone. A
-missing lock resolution or cache artifact is a fetch failure with exit code 3
-and an error naming what must first be acquired online.
+Offline mode makes no network requests and does not query APIs, run
+`git ls-remote`, or clone repositories. If a locked resolution or cached
+artifact is missing, `okr sync --offline` exits with code 3 and reports which
+source must be fetched online first.
 
-The vendor directory itself may be removed before the offline sync if the lock
-and all required cached artifacts remain available. The rebuilt tree must
-reproduce every tree digest in the lock; a difference is reported as a fetch
-error naming the entry.
+You can delete the vendor directory before an offline sync as long as
+`okr.lock` and all cached artifacts remain available. The rebuilt tree must
+match every tree digest in `okr.lock`; if an entry differs, okr exits with code
+3 and names that entry.
 
 ## Verify an existing tree
+
+Run `okr verify --json` to check an existing vendor tree:
 
 ```console
 okr verify --json
 ```
 
-`verify` needs neither the network nor the artifact cache. It recomputes every
-entry's aggregate digest, checks the generated manifests and lock invariants,
-and exits 4 on drift. The JSON report includes a schema number, the environment
-digest, and entry-level mismatches.
+`okr verify` needs neither network access nor the artifact cache. It recomputes
+each entry's aggregate tree digest, checks the generated manifests and lockfile
+invariants, and exits with code 4 on any mismatch. The JSON output includes a
+`schema` version number, the environment digest, and mismatches for each entry.
 
-Use strict verification when the installed R library is also part of the
-attested environment:
+To also check that installed R packages match the lockfile, pass `--strict`:
 
 ```console
 okr verify --strict --json
 ```
 
-The R inspection is read-only. If `Rscript` is absent, coherence is reported as
-skipped rather than causing an installation attempt. When R is present, a
-package that is missing from the library or installed at a different version
-is a strict failure.
+R inspection does not modify the library. If `Rscript` is absent, okr reports
+the coherence check as skipped. When R is present, any package missing from the
+library or installed at a different version fails strict verification.
 
 ## CI pattern
 
-A source context integrity job can be as small as:
+A CI integrity check requires one step:
 
 ```yaml
 - name: Verify vendored R source context
   run: okr verify --json
 ```
 
-Choose what to commit based on the environment:
+Choose what to commit based on your environment, as shown in the following
+table:
 
 | File or directory | Recommended treatment |
 |---|---|
 | `okr.toml` | Commit; this is the reviewed declaration. |
-| `okr.lock` | Commit; this freezes provenance and digests. |
+| `okr.lock` | Commit; this pins provenance and digests. |
 | `deps-src/` | Ignored by default; commit it when an evaluation repository must be self-contained. |
-| Artifact cache | Keep in image or CI cache storage; do not treat it as the declaration of record. |
+| Artifact cache | Store in the image or CI cache; do not treat it as the declaration of record. |
 
-For an evaluation image, a common sequence is:
+For an evaluation container image, run `okr sync` during the online build and
+`okr verify` at offline startup:
 
 ```console
-# Network-enabled image build
+# Build stage with network access
 okr sync
 
-# Network-disabled evaluation startup
+# Startup check without network access
 okr verify --strict --json
 ```
 
 ## Container builds
 
-Deterministic portable bundles are planned for milestone 0.2. In the current
-release, carry the lock, vendor tree, and cache through your own image or
-artifact workflow.
+Portable bundles are planned for milestone 0.2. Until then, carry `okr.lock`,
+the vendor tree, and the cache through your own image or artifact workflow.
 
-`okr` deliberately does not discover OS system packages or generate a
-Dockerfile. Those decisions belong to the tool that constructs the runnable R
-environment and to the container build itself. Use `renv::sysreqs()` or
-`pak::pkg_sysreqs()` to identify system dependencies, and follow
-renv's Docker workflow for package restoration and image layout.
+okr does not discover OS system packages or generate a Dockerfile. Handle OS
+dependencies in your R environment tool and container build instead: use
+`renv::sysreqs()` or `pak::pkg_sysreqs()` to identify system dependencies, and
+follow `renv`'s Docker workflow for package restoration and image layout.
 
-The okr artifacts remain composable inputs to that Dockerfile: build or copy
-the vendored source context into the image, then run `okr verify` as its
-integrity gate. This keeps container policy outside okr without weakening the
-source context attestation.
+Copy `okr.lock` and the vendored source tree into your container image, then
+run `okr verify` to check integrity before running your workload.

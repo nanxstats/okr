@@ -1,4 +1,4 @@
-//! Read-only R installation and library introspection.
+//! Read-only R version and installed library inspection.
 
 use std::collections::BTreeMap;
 use std::env;
@@ -94,7 +94,7 @@ pub fn inspect_in(working_directory: &Path) -> Inspection {
     inspect_executable_in(&path, working_directory)
 }
 
-/// Detect the exact R version exposed to a project without changing R state.
+/// Detects the project's R version without modifying R state.
 #[must_use]
 pub fn detect_r_version_in(working_directory: &Path) -> Option<String> {
     let executable = find_on_path("Rscript")?;
@@ -114,8 +114,8 @@ fn detect_r_version_executable_in(
     };
     let shell = Shell::new().map_err(|error| format!("could not prepare Rscript: {error}"))?;
     shell.change_dir(working_directory);
-    // Match later project inspection: normal R startup is intentional, and
-    // framing keeps startup messages out of the version value.
+    // Use normal R startup to match library inspection; framing strips
+    // startup messages from stdout.
     let output = cmd!(shell, "{executable} -e {VERSION_SCRIPT}")
         .quiet()
         .read()
@@ -150,8 +150,8 @@ fn inspect_executable_in(executable: &Path, working_directory: &Path) -> Inspect
         };
     };
     shell.change_dir(working_directory);
-    // Normal R startup is intentional: site, user, and project startup files
-    // can all affect `.libPaths()`, which is the state this diagnostic checks.
+    // Use normal R startup so site, user, and project startup files configure
+    // `.libPaths()`.
     let output = match cmd!(shell, "{executable} -e {INSPECTION_SCRIPT}")
         .quiet()
         .read()
@@ -173,7 +173,7 @@ pub fn check_coherence(lock: &Lockfile, inspection: &Inspection) -> CoherenceRep
             status: CoherenceStatus::Skipped,
             r_version: None,
             note: Some(
-                "Rscript was not found on PATH; installed-library coherence was skipped".into(),
+                "Rscript was not found on PATH; skipped installed library coherence check".into(),
             ),
             mismatches: Vec::new(),
         },
@@ -251,9 +251,8 @@ fn parse_inspection(output: &str) -> std::result::Result<Inspection, String> {
                 index + 2
             ));
         }
-        // installed.packages() can report the same package from more than one
-        // library. The first occurrence follows `.libPaths()` precedence and
-        // is the version R will normally load.
+        // installed.packages() can list a package from multiple libraries; keep
+        // the first entry so `.libPaths()` precedence matches what R loads.
         packages
             .entry(name.to_owned())
             .or_insert_with(|| package_version.to_owned());

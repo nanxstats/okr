@@ -1,4 +1,4 @@
-//! Synchronous acquisition and content-addressed caching.
+//! Synchronous HTTP and file downloads and the SHA-256 artifact cache.
 
 use std::ffi::OsString;
 use std::fs::{self, File};
@@ -122,7 +122,7 @@ impl Cache {
         Ok(stats)
     }
 
-    /// Cache a clone-produced, already-pruned tree as a normalized tarball.
+    /// Caches a pruned cloned tree as a normalized gzip tarball.
     pub fn put_normalized_tree(&self, key: &str, root: &Path) -> Result<CachedArtifact> {
         self.ensure_directories()?;
         let inventory = tree_digest(root)?;
@@ -257,8 +257,8 @@ impl Fetcher {
         })
     }
 
-    /// A fetcher over the same cache and connections that reports the work
-    /// it does to `task`. Each source is fetched through its own.
+    /// Returns a fetcher sharing this cache and HTTP client that reports
+    /// progress to `task`.
     #[must_use]
     pub(crate) fn for_task(&self, task: Task) -> Self {
         Self {
@@ -269,7 +269,7 @@ impl Fetcher {
         }
     }
 
-    /// The progress of the source this fetcher is working on.
+    /// Returns the progress task for this fetcher.
     pub(crate) const fn progress(&self) -> &Task {
         &self.progress
     }
@@ -294,15 +294,14 @@ impl Fetcher {
             .ok_or_else(|| not_found(label, url))
     }
 
-    /// Return the artifact previously fetched from `url` when the cache still
-    /// holds it. This never touches the network.
+    /// Returns the cached artifact previously fetched from `url` without
+    /// making network requests.
     pub fn cached_url(&self, url: &str) -> Result<Option<CachedArtifact>> {
         self.cache.lookup(&url_key(url))
     }
 
-    /// Fetch an artifact, returning `None` only when the server reports that
-    /// the URL does not exist. Successful responses use the normal verified
-    /// content-addressed cache.
+    /// Fetches `url` through the verified SHA-256 cache, returning `None`
+    /// when the server returns HTTP 404 or the local file is missing.
     pub(crate) fn fetch_url_if_exists(
         &self,
         url: &str,
@@ -329,10 +328,8 @@ impl Fetcher {
         self.download(url, expected_sha256, label)
     }
 
-    /// Fetch `url` again even when the cache holds an earlier response, for
-    /// content that may change in place, and index the new response under
-    /// the URL. Offline, the most recent response stands in. Like
-    /// [`Self::fetch_url_if_exists`], this returns `None` only when the URL
+    /// Fetches `url` again when online and updates its cache entry, or returns
+    /// the latest cached copy in offline mode. Returns `None` if the resource
     /// does not exist.
     pub(crate) fn refresh_url_if_exists(
         &self,
@@ -347,8 +344,7 @@ impl Fetcher {
         self.download(url, None, label)
     }
 
-    /// Download `url` into the cache and index the artifact under the URL,
-    /// replacing whatever the URL pointed to before.
+    /// Downloads `url` into the cache and updates its URL reference entry.
     fn download(
         &self,
         url: &str,
@@ -544,7 +540,7 @@ mod tests {
     use crate::digest::sha256_bytes;
     use crate::progress::SyncProgress;
 
-    /// A progress log the test can read back.
+    /// In-memory progress log for tests.
     #[derive(Clone, Default)]
     struct Log(Arc<Mutex<Vec<u8>>>);
 
@@ -665,8 +661,7 @@ mod tests {
         server.join().unwrap();
         assert_eq!(fs::read(&downloaded.path).unwrap(), b"fixture bytes");
 
-        // A cache hit transfers nothing, and the scoped fetcher shares the
-        // cache of the fetcher it came from.
+        // Cache hits transfer no bytes, and scoped fetchers share the parent cache.
         let scoped = fetcher.for_task(progress.task("again"));
         assert!(scoped.fetch_url(&url, None, "fixture").unwrap().from_cache);
         scoped.progress().done("fetched");
@@ -729,8 +724,7 @@ mod tests {
             .unwrap();
         assert_eq!(read(first), b"first");
 
-        // An ordinary fetch keeps serving the response it cached; a refresh
-        // reads the URL again and moves the cache along with it.
+        // fetch_url serves the cached response; refresh_url_if_exists reloads it.
         fs::write(&source, b"second").unwrap();
         let kept = online.fetch_url(&url, None, "index").unwrap();
         assert!(kept.from_cache);
@@ -746,7 +740,7 @@ mod tests {
             b"second"
         );
 
-        // Offline, the most recent response stands in for the URL.
+        // Offline mode reuses the most recent cached response.
         fs::remove_file(&source).unwrap();
         let replayed = offline
             .refresh_url_if_exists(&url, "index")
@@ -755,7 +749,7 @@ mod tests {
         assert!(replayed.from_cache);
         assert_eq!(read(replayed), b"second");
 
-        // Online, a URL that has gone away is reported as missing.
+        // Online mode reports a deleted source as missing.
         assert_eq!(online.refresh_url_if_exists(&url, "index").unwrap(), None);
     }
 

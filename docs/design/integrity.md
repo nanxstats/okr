@@ -4,141 +4,134 @@ icon: lucide/fingerprint
 
 # Integrity and reproducibility
 
-`okr` attests one byte set: the pruned source tree that an agent reads. The
-lock records exactly three kinds of digest, each with a consumer.
+okr verifies the pruned source trees that coding agents read. `okr.lock`
+records three digests, each used for a specific check:
 
 | Digest | Covers | Used by |
 |---|---|---|
 | `config-digest` | The normalized `okr.toml` model | `sync` and `status`, to detect a stale lock |
 | `environment-digest` | The lock format version and every sorted entry | Evaluation harnesses and `verify` |
-| `tree-digest` | The files of one vendored entry after pruning | `verify`, and `sync` when it rebuilds a locked source |
+| `tree-digest` | The files of one vendored entry after pruning | `verify`, and `sync` when rebuilding a locked source |
 
 ## Digest naming and values
 
-Every serialized attestation field uses a `<subject>-digest` name and an
-algorithm-tagged value such as `sha256:<lowercase-hex>`. The subject says which
-bytes are covered; the value says how they were digested. TOML keys use kebab
-case; their JSON manifest equivalents use snake_case (`environment_digest` and
-`tree_digest`).
+Every serialized digest field uses a `<subject>-digest` name and a prefixed
+value such as `sha256:<lowercase-hex>`. The field name identifies which bytes
+are hashed, and the value prefix specifies the algorithm. TOML keys use hyphens
+(`environment-digest`, `tree-digest`), while JSON manifest fields use
+underscores (`environment_digest`, `tree_digest`).
 
-The `sha256` configuration key for a direct URL is intentionally
-algorithm-specific because it is an input pin. A git `commit` is a
-source control identifier rather than an okr content digest.
+The `sha256` configuration key for a direct URL specifies the algorithm in its
+key name because it pins the expected download hash. A Git `commit` identifies
+a repository revision using Git's own hash format.
 
-## Why there is no artifact digest
+## Source identity without artifact digests
 
-Earlier lock formats also recorded an `artifact-digest` for the downloaded
-archive or normalized clone archive. It was dropped because it had no job the
-other fields do not already do.
+`okr.lock` does not record a separate digest for downloaded archives. Every
+source has an upstream identity: a CRAN package is identified by its version
+and repository URL, a Git source by its full commit SHA, and a direct `url`
+source by the `sha256` pin declared in `okr.toml` (which okr checks before
+storing the download in the cache).
 
-Every source has an upstream identity without it: a CRAN package is fixed by
-its version and its URL in the repository; a Git source by its full commit; and a direct
-`url` source by the `sha256` pin declared in `okr.toml`, which is still checked
-before the download is committed to the cache. The tree digest catches every
-change to the bytes agents read. An archive digest, by contrast, pins bytes
-that forges do not promise to keep stable, so it could fail while every
-vendored file was identical.
+The tree digest catches every change to the files that agents read. Hashing a
+downloaded archive itself would pin archive bytes that Git forges do not
+guarantee to keep identical over time. Such a hash can fail verification even
+when every vendored file matches.
 
-Offline replay does not need it either. The cache keys each artifact by its
-fetch method and source, and the locked `fetch-method` selects which key to
-replay.
+Offline replay does not need an archive digest either. The cache indexes each
+artifact by its fetch method and source, and the locked `fetch-method` selects
+which cached entry to replay.
 
-This is the same choice Go makes in `go.sum`, which hashes a module's file
-tree rather than its zip, and the choice uv and Cargo make by recording no
-hash for Git sources.
+Go makes the same choice in `go.sum` by hashing a module's file tree rather
+than its zip file, and `uv` and Cargo similarly record no archive hash for Git
+sources.
 
 ## Tree digest
 
-For each vendored entry, `okr` recursively inventories regular files. Paths are
-UTF-8, normalized to `/`, and sorted. Every record has this form:
+For each vendored entry, okr recursively lists all regular files. Paths are
+UTF-8, normalized to `/`, and sorted. Each record has the following form:
 
 ```text
 relative/path<TAB>sha256-of-exact-file-bytes
 ```
 
-The records are joined with LF and no trailing newline, then hashed again with
-SHA-256. The resulting `tree-digest` covers all source bytes exposed to the agent.
-Archive and clone symbolic links are normalized to regular files containing
-their link-target bytes before the inventory is built. Symlinks introduced
-later and other non-files are rejected rather than hashed.
+okr joins the records with LF and no trailing newline, then hashes the result
+with SHA-256. The resulting `tree-digest` covers every file byte exposed to the
+agent. Symbolic links from archives and clones are written as regular files
+containing their link target bytes before hashing. Symlinks added afterward and
+other entries that are not regular files are rejected.
 
-Only the aggregate digest is serialized. Per-file hashes are internal inputs,
-so lockfiles and manifests remain compact as source trees grow. A verification
-failure therefore identifies the changed entry and aggregate digest rather than
-claiming a stored per-file diagnosis.
+Only the aggregate digest is stored. Individual file hashes remain internal
+inputs so lockfiles and manifests stay small as source trees grow. A
+verification failure reports the changed entry and its aggregate digest rather
+than individual file diffs.
 
-When `sync` rebuilds an entry that a fresh lock from the same okr release
-already records, the rebuilt tree must reproduce the locked tree digest. A
-difference means the locked source changed upstream and is reported as a fetch
-error naming the entry. If the change is intended, delete `okr.lock` and sync
-again to lock the new content.
+When `okr sync` rebuilds an entry that a current lock from the same okr release
+already records, the rebuilt tree must match the locked `tree-digest`. A
+difference means the locked source changed upstream and causes a fetch error
+reporting the entry. If the upstream change is expected, delete `okr.lock` and
+run `okr sync` again to resolve sources fresh and record the new tree digests.
 
 ## Environment digest
 
-The environment digest hashes the lock format version and the sorted package
-and reference records, including every aggregate tree digest. It is the compact
-stamp an evaluation harness can record for a run. It is derived from the rest
-of the lock, but it is recorded so a harness can read it without running okr
-and so `verify` can detect a manually edited lock.
+`environment-digest` hashes the lock format version and the sorted package and
+reference entries, including every aggregate tree digest. An evaluation harness
+can record this single value for a run without running okr, and `okr verify`
+recomputes it to detect manual edits to `okr.lock`.
 
-Other deterministic lock properties include:
+`okr.lock` maintains the following deterministic properties:
 
-- packages and references sorted by name within their kind;
-- no record of when the lock was written;
-- a normalized configuration digest for staleness detection; and
-- stable TOML serialization.
+- Packages and references are sorted by name within their section.
+- No timestamp is recorded when writing the lock.
+- A normalized `config-digest` detects configuration changes.
+- TOML serialization is stable across runs.
 
-Comments and presentation changes in `okr.toml` do not affect its normalized
-configuration digest. Behavioral configuration changes do.
+Comments and formatting changes in `okr.toml` do not change `config-digest`;
+changing settings or source declarations updates it.
 
-## Why the lock records no time
+## No timestamps in the lockfile
 
-Syncing the same sources again writes the same lock, byte for byte. That holds
-on another machine, and after a fresh clone whose vendor tree is ignored by
-Git and has to be rebuilt. The moment of a sync is the one input that would
-differ each time, so recording it would change a committed file on every
-rebuild.
+Syncing the same sources again writes identical `okr.lock` bytes on another
+machine or in a fresh clone whose vendor tree must be rebuilt. Recording the
+time of a sync would change a committed file on every rebuild. Check the
+version control history of `okr.lock` to see when it changed.
 
-Earlier lock formats had a `generated` key that held a placeholder instead:
-midnight of the snapshot date, or `1970-01-01T00:00:00Z` for a lock without a
-snapshot. It read as an incorrect time and added nothing to `snapshot`, so it
-was removed. The version control history of `okr.lock` says when the lock
-changed.
+## Fetch method provenance
 
-## Why fetch method is provenance
+A forge archive can apply `.gitattributes` rules such as `export-ignore` and
+`export-subst`, while a Git checkout of the same commit does not apply export
+filters and can produce different files. `okr.lock` records one of `tarball`,
+`forge-tarball`, `gh`, or `git-clone`. `tarball` covers direct downloads of
+CRAN and `url::` archives, including `.zip` URLs, with the URL itself
+indicating the archive format.
 
-A forge-generated archive may honor `.gitattributes` rules such as
-`export-ignore` and `export-subst`; a Git checkout of the same commit may not
-produce identical files. The lock therefore records one of `tarball`,
-`forge-tarball`, `gh`, or `git-clone`. `tarball` names a direct download of
-the declared CRAN or `url::` archive and is also recorded for a `.zip` URL;
-the archive format is part of the source URL rather than a separate method.
-
-Reproduction replays the cached artifact corresponding to the locked method.
-It does not silently switch methods and assume the same commit implies the same
-tree.
+Rebuilding replays the cached artifact for the locked fetch method because
+switching methods on the same commit can produce different files.
 
 ## Lock format version
 
-`okr.lock` starts with a `version` key. Each okr release reads and writes one
-lock format version. When `sync` finds a lock written in an older format, it
-regenerates the lock and says so; `status` and `verify` report the older
-version and ask for `okr sync`. The current version is 3. Version 1 also
-recorded an artifact digest per entry, and versions 1 and 2 a `generated` key.
+`okr.lock` starts with a `version` key, and each okr release reads and writes
+one format version. If `okr sync` finds an older lock format, it prints a
+warning and regenerates the lockfile; `okr status` and `okr verify` report the
+older version and tell you to run `okr sync`.
 
-## What `verify` checks
+The current lock format version is 3. Version 1 also stored an
+`artifact-digest` for each entry, and versions 1 and 2 included a `generated`
+key holding midnight of the snapshot date or `1970-01-01T00:00:00Z`.
 
-`okr verify` recomputes the complete vendor state and checks:
+## Verification checks
 
-- lock format version and sorted entry order;
-- the lock's environment digest;
-- every package and reference tree digest;
-- missing or unexpected vendor entries; and
-- the exact generated Markdown and JSON manifests.
+`okr verify` recomputes the vendor state and checks the following items:
 
-Any tree or generated-file drift exits with code 4, independent of strictness.
-`status` reports whether the current normalized configuration digest still
-matches the lock, and `sync` creates a new lock whenever it does not.
-`--strict` adds a read-only comparison between locked package versions and the
-installed R library. R absence is a successful skip; a mismatch when inspection
-succeeds is a strict failure.
+- Lock format version and sorted entry order
+- The lock's `environment-digest`
+- Every package and reference `tree-digest`
+- Missing or unexpected entries in the vendor directory
+- Contents of the generated Markdown and JSON manifests
+
+Any tree or manifest mismatch exits with code 4 regardless of strictness.
+`okr status` reports whether `okr.toml` still matches `config-digest`, and
+`okr sync` writes a new lock whenever the configuration changes. Passing
+`--strict` adds an installed R library version check without modifying the
+library. Missing R is reported as skipped, while a version mismatch fails
+strict verification.

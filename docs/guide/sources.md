@@ -4,15 +4,15 @@ icon: lucide/git-fork
 
 # Source declarations
 
-`okr` supports CRAN repository entries and the milestone 0.1 subset of the R
-`Remotes` syntax. Package dependencies are not discovered transitively: every
-package or reference repository you want in the source tree must be declared.
+okr supports CRAN packages and a subset of R's `Remotes` syntax. It does not
+traverse package dependencies, so you must declare every package or reference
+repository you want in the vendor tree.
 
 ## CRAN packages
 
-Under `[packages]`, `"*"` selects the package version present in the configured
-repository. An explicit version pins that version; if it is no longer in the
-repository index, `okr` uses the corresponding archive URL in that repository.
+Under `[packages]`, `"*"` selects the package version listed in the configured
+repository index. An explicit version pins that version; if it is no longer in
+the index, okr uses the archive URL in that repository.
 
 ```toml
 [project]
@@ -23,52 +23,57 @@ rpact = "*"
 gsDesign = "3.6.4"
 ```
 
-`okr add rpact` writes the wildcard form. Resolution is a lookup in
-`PACKAGES.gz`, not a dependency or version-constraint solver.
+`okr add rpact` writes the `"*"` form. okr resolves CRAN packages by looking
+them up in `PACKAGES.gz` and does not solve dependencies or version
+constraints.
 
 `snapshot` selects a dated Posit (Public) Package Manager CRAN snapshot. To
-resolve CRAN packages from any other repository, set `repo-url` to its
-complete URL instead; see
-[package repository](configuration.md#package-repository).
+resolve CRAN packages from any other repository, set `repo-url` to its complete
+URL instead. For details, see
+[Package repository](configuration.md#package-repository).
 
 ## Remote grammar
+
+Remote declarations follow this grammar:
 
 ```text
 [type::]body[@ref]
 ```
 
+The following table lists the supported remote types:
+
 | Type | Body | Example |
 |---|---|---|
-| GitHub, implicit | `owner/repo` | `pharmaverse/admiral@v1.5.0` |
+| GitHub (implicit) | `owner/repo` | `pharmaverse/admiral@v1.5.0` |
 | `github::` | `owner/repo` | `github::tidyverse/ggplot2@main` |
 | `gitlab::` | `owner/repo` | `gitlab::jimhester/covr@abc123` |
 | `bitbucket::` | `owner/repo` | `bitbucket::sulab/mygene.r@default` |
 | `git::` | Any URL understood by Git | `git::git@ghe.example:stats/simlib.git@v2.1` |
-| `url::` | HTTP(S) `.tar.gz`, `.tgz`, or `.zip` URL | Use table form with `sha256`; see below. |
+| `url::` | HTTP or HTTPS `.tar.gz`, `.tgz`, or `.zip` URL | Requires table form with `sha256` (see Direct archives). |
 
-A ref may be a branch, tag, abbreviated commit, or full 40-character commit.
-Named refs are resolved and frozen to the exact commit in `okr.lock`. Branches
-and omitted refs produce a warning because their future target can move, but
-the completed lock remains reproducible. A full commit skips remote ref
-resolution.
+A ref can be a branch, a tag, an abbreviated commit, or a full 40-character
+commit SHA. okr resolves named refs and records the resolved commit SHA in
+`okr.lock`. Branches and omitted refs produce a warning because their target
+can move on a later online sync, though the lockfile pins the resolved commit.
+A full 40-character commit skips remote ref resolution.
 
-GitHub alone also supports `@*release`:
+GitHub sources also support `@*release`:
 
 ```console
 okr add r-lib/testthat@\*release
 ```
 
-The latest release tag is resolved through authenticated `gh`,
-`GITHUB_TOKEN`, or anonymous GitHub API access, then frozen to its commit.
+okr resolves the latest release tag through authenticated `gh`, `GITHUB_TOKEN`,
+or anonymous GitHub API access, then records its commit in `okr.lock`.
 
-Note that this selects the latest GitHub release, not the newest standalone
-Git tag. For a repository that publishes tags without releases,
-name the tag explicitly, for example `owner/repo@v1.2.3`.
+`@*release` selects the latest published GitHub Release, not the newest Git
+tag. For a repository that publishes tags without releases, pin the tag
+directly, such as `owner/repo@v1.2.3`.
 
-## Arbitrary Git hosts
+## Custom Git hosts
 
 Use `git::` for GitHub Enterprise, self-hosted GitLab, Codeberg, SSH remotes,
-or any other transport supported by the host `git` executable:
+or any other transport supported by your `git` executable:
 
 ```toml
 [packages]
@@ -78,13 +83,13 @@ simlib = { git = "git@ghe.example:stats/simlib.git", ref = "v2.1" }
 protocols = "git::https://codeberg.org/org/protocols.git@main"
 ```
 
-`okr` invokes Git with explicit arguments and inherits your SSH configuration
-and credential helpers. It neither prompts for nor stores credentials.
+okr runs `git` with explicit arguments, inheriting your SSH configuration and
+credential helpers without prompting for or storing credentials.
 
 ## Direct archives
 
-A direct URL must point to a `.tar.gz`, `.tgz`, or `.zip` archive and use
-table form with the expected SHA-256 of the downloaded file:
+A direct URL must point to a `.tar.gz`, `.tgz`, or `.zip` archive and use table
+form with the expected SHA-256 of the downloaded file:
 
 ```toml
 [packages]
@@ -100,60 +105,63 @@ tamethebeast = {
 }
 ```
 
-Compute the pin from a downloaded copy with `shasum -a 256` or `sha256sum`.
-This digest is checked before the artifact is committed to the cache.
+Compute the pin from a downloaded copy with `shasum -a 256` or `sha256sum`. okr
+verifies this digest before storing the file in the cache.
 
-`okr` identifies the archive format from the downloaded bytes rather than
-from the URL, and gzip tarballs and zip archives follow the same rules. The
-archive must contain one top-level directory, which is removed, and safe
-entries. Symbolic links are materialized as regular files containing their
-exact link-target bytes. Hard links, special files, absolute paths, and path
-traversal are rejected. Zip entries must be stored or deflate-compressed,
-which covers archives produced by common tools, forges, and mirrors.
+okr detects the archive format from the downloaded bytes (not the URL
+extension) and applies the same extraction rules to gzip tarballs and zip
+archives. Each archive must contain one top-level directory that okr strips
+during extraction. okr converts symbolic links into regular files containing
+the link target bytes, and rejects hard links, special files, absolute paths,
+and path traversal. Zip entries must use stored or deflate compression (the
+default for standard tools, forges, and mirrors).
 
-The lock records a direct download as `fetch-method = "tarball"` for either
-archive format; the declared URL and `sha256` pin identify the source.
+`okr.lock` records a direct download as `fetch-method = "tarball"` for both tar
+and zip archives. The declared URL and `sha256` pin identify the source.
 
 ## Packages and references
 
-The two sections intentionally behave differently.
+`[packages]` and `[references]` follow different version and pruning rules, as
+shown in the following table:
 
 | Kind | Purpose | Version semantics | Default pruning |
 |---|---|---|---|
-| `[packages]` | R package implementation context | Exact package version plus optional commit | R-specific size reduction |
-| `[references]` | Standards, protocols, examples, or other repositories | Exact commit or verified archive; no R package version | Version-control metadata only |
+| `[packages]` | R package implementation context | Package version plus optional commit | Excludes R data and build artifacts |
+| `[references]` | Standards, protocols, examples, or other repositories | Pinned commit or verified archive (no R package version) | Excludes version control metadata only |
 
-References cannot use a CRAN-shaped value such as `"*"` or `"1.2.3"`. Add a
-Git reference from the CLI with `okr add --reference <spec>`.
+Entries under `[references]` cannot use CRAN version strings such as `"*"` or
+`"1.2.3"`. To add a Git reference from the command line, run
+`okr add --reference <spec>`.
 
 ## Pruning
 
-Package vendoring excludes these paths by default, with case-insensitive glob
-matching:
+By default, package vendoring excludes the following paths using
+case-insensitive glob matching:
 
-- `data/**`, `pkgdown/**`, `docs/**`, `.github/**`, `revdep/**`;
-- Git metadata matched by `.git*`;
-- serialized data files such as `*.rda`, `*.rds`, and `*.RData`; and
-- `tests/**` when `include-tests = false`.
+- `data/**`, `pkgdown/**`, `docs/**`, `.github/**`, and `revdep/**`
+- Git metadata matched by `.git*`
+- Serialized R data files such as `*.rda`, `*.rds`, and `*.RData`
+- `tests/**` when `include-tests = false`
 
-Source and documentation useful to agents remain, including `R/`, `src/`,
-`man/`, `vignettes/`, `inst/`, `NEWS*`, `DESCRIPTION`, `NAMESPACE`, and
-licenses. Reference repositories use only the version-control exclusions by
-default because R-specific pruning would discard potentially important
-context.
+Source and documentation files remain, including `R/`, `src/`, `man/`,
+`vignettes/`, `inst/`, `NEWS*`, `DESCRIPTION`, `NAMESPACE`, and licenses.
+Reference repositories exclude only `.git*` by default so non-R documentation,
+data, and tooling are preserved.
 
-Global `vendor.exclude` patterns and per-entry `exclude` patterns are merged on
-top of these defaults. Pruning affects the tree digest, so changing a pattern
-requires a new `okr sync`.
+okr adds global `vendor.exclude` patterns and entry `exclude` patterns on top
+of these defaults. Because pruning changes the tree digest, run `okr sync`
+after editing any exclusion pattern.
 
-## Not yet supported
+## Unsupported and planned source forms
+
+The following `Remotes` forms are not supported in milestone 0.1:
 
 | Form | Status |
 |---|---|
 | `bioc::...` | Planned for milestone 0.2. |
 | `local::...` | Planned for milestone 0.2. |
 | `owner/repo#123` | Pull request refs are planned for milestone 0.2. |
-| `svn::...` | Permanently unsupported; use `git::` or a verified `url::` archive. |
+| `svn::...` | Not planned; use `git::` or a verified `url::` archive. |
 
-Profiles, bundles, and transitive resolution are also roadmap features, not
-part of the current CLI.
+Profiles, portable bundles, and transitive dependency traversal are also
+planned for milestone 0.2.

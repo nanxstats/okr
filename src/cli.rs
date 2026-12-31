@@ -27,22 +27,22 @@ use crate::{Error, Result};
     name = "okr",
     version,
     about,
-    after_long_help = "Examples:\n  okr init\n  okr add pharmaverse/admiral@v1.5.0\n  okr sync\n  okr verify --strict --json\n\nokr retrieves and verifies source context. It never installs R or R packages."
+    after_long_help = "Examples:\n  okr init\n  okr add pharmaverse/admiral@v1.5.0\n  okr sync\n  okr verify --strict --json\n\nokr downloads and verifies R source context without installing R or R packages."
 )]
 pub struct Cli {
-    /// Path to the project configuration.
+    /// Path to the project configuration file.
     #[arg(long, global = true, default_value = "okr.toml")]
     pub config: PathBuf,
 
-    /// Suppress non-error human output.
+    /// Suppress informational output.
     #[arg(long, global = true, conflicts_with = "verbose")]
     pub quiet: bool,
 
-    /// Print additional diagnostic detail.
+    /// Print extra diagnostic detail.
     #[arg(long, global = true, conflicts_with = "quiet")]
     pub verbose: bool,
 
-    /// Emit schema-versioned JSON for status or verify.
+    /// Output JSON for status or verify.
     #[arg(long, global = true)]
     pub json: bool,
 
@@ -56,68 +56,68 @@ pub enum Command {
     Init(InitArgs),
     /// Add package or reference source declarations.
     Add(AddArgs),
-    /// Resolve, fetch, vendor, lock, and diagnose the project.
+    /// Resolve, download, vendor, lock, and check project sources.
     Sync(SyncArgs),
-    /// Report project, tool, cache, and coherence status.
+    /// Report project, tool, cache, and library coherence status.
     Status(StatusArgs),
-    /// Verify the full vendored tree against the lockfile.
+    /// Verify the vendored tree against okr.lock.
     Verify(VerifyArgs),
 }
 
 #[derive(Debug, Args)]
 #[command(
-    after_long_help = "Profiles are planned for milestone 0.2. Omit --profile to write the milestone 0.1 template."
+    after_long_help = "Profiles are planned for milestone 0.2. Omit --profile to write the default configuration."
 )]
 pub struct InitArgs {
-    /// Profile name or path (profiles arrive in milestone 0.2).
+    /// Profile name or path (planned for milestone 0.2).
     #[arg(long)]
     pub profile: Option<String>,
 
-    /// Replace an existing configuration.
+    /// Overwrite an existing configuration file.
     #[arg(long)]
     pub force: bool,
 }
 
 #[derive(Debug, Args)]
 #[command(
-    after_long_help = "Examples:\n  okr add rpact\n  okr add pharmaverse/admiral@v1.5.0\n  okr add github::tidyverse/ggplot2\n  okr add r-lib/testthat@\\*release\n  okr add gitlab::jimhester/covr@abc123\n  okr add bitbucket::sulab/mygene.r@default\n  okr add git::git@ghe.example:stats/simlib.git@v2.1\n  okr add --reference git::https://codeberg.org/org/protocols.git@main\n\nDirect url:: archives (.tar.gz, .tgz, or .zip) require table form in okr.toml so a sha256 can be declared. Bare names such as `rpact` add a CRAN `*` entry, resolved from the repository selected by project.snapshot or project.repo-url."
+    after_long_help = "Examples:\n  okr add rpact\n  okr add pharmaverse/admiral@v1.5.0\n  okr add github::tidyverse/ggplot2\n  okr add r-lib/testthat@\\*release\n  okr add gitlab::jimhester/covr@abc123\n  okr add bitbucket::sulab/mygene.r@default\n  okr add git::git@ghe.example:stats/simlib.git@v2.1\n  okr add --reference git::https://codeberg.org/org/protocols.git@main\n\nDirect url:: archives (.tar.gz, .tgz, or .zip) require table form in okr.toml with a sha256 pin. Bare names such as `rpact` add a CRAN `*` entry resolved from project.snapshot or project.repo-url."
 )]
 pub struct AddArgs {
     /// Source specifications to add.
     #[arg(required = true)]
     pub specs: Vec<String>,
 
-    /// Add entries under \\[references\\] instead of \\[packages\\].
-    #[arg(long)]
+    /// Add entries under `[references]` instead of `[packages]`.
+    #[arg(long, help = "Add entries under [references] instead of [packages]")]
     pub reference: bool,
 }
 
 #[derive(Debug, Args)]
 #[command(
-    after_long_help = "Examples:\n  okr sync\n  okr sync --offline\n  okr sync --strict\n\n--offline performs no downloads or clones. It requires the resolved artifacts in the content-addressed cache."
+    after_long_help = "Examples:\n  okr sync\n  okr sync --offline\n  okr sync --strict\n\n--offline disables downloads and Git clones and requires all locked artifacts in the local cache."
 )]
 pub struct SyncArgs {
-    /// Prohibit network and clone operations; require cache hits.
+    /// Disable network requests and Git clones, using only the local cache.
     #[arg(long)]
     pub offline: bool,
 
-    /// Treat installed-library coherence mismatches as failures.
+    /// Fail if installed R package versions do not match okr.lock.
     #[arg(long)]
     pub strict: bool,
 }
 
 #[derive(Debug, Args)]
 #[command(
-    after_long_help = "Examples:\n  okr status\n  okr status --json\n\nStatus is diagnostic: it never installs or changes R packages. project.strict makes an installed-library mismatch exit 4."
+    after_long_help = "Examples:\n  okr status\n  okr status --json\n\nstatus is diagnostic and does not install or modify R packages. When project.strict is true, installed library mismatches exit with code 4."
 )]
 pub struct StatusArgs {}
 
 #[derive(Debug, Args)]
 #[command(
-    after_long_help = "Examples:\n  okr verify\n  okr verify --json\n  okr verify --strict --json\n\nTree drift is always fatal (exit 4). --strict additionally makes installed-library coherence drift fatal."
+    after_long_help = "Examples:\n  okr verify\n  okr verify --json\n  okr verify --strict --json\n\nVendor tree mismatches always exit with code 4. With --strict, installed library version mismatches also exit with code 4."
 )]
 pub struct VerifyArgs {
-    /// Also require installed-library coherence.
+    /// Fail if installed R package versions do not match okr.lock.
     #[arg(long)]
     pub strict: bool,
 }
@@ -270,8 +270,8 @@ impl SnapshotDate {
     }
 
     fn civil(self) -> (i64, i64, i64) {
-        // Howard Hinnant's civil-from-days algorithm, with day zero at
-        // 1970-01-01. This keeps initialization dependency-free.
+        // Howard Hinnant's civil-from-days algorithm with day zero at
+        // 1970-01-01, avoiding a date crate dependency.
         let shifted = self.days_since_epoch + 719_468;
         let era = if shifted >= 0 {
             shifted
@@ -333,7 +333,7 @@ fn run_add(config_path: &Path, args: &AddArgs, quiet: bool) -> Result<()> {
             (parsed.suggested_name(), raw.clone())
         } else if args.reference {
             return Err(Error::Spec(format!(
-                "reference `{raw}` is CRAN-shaped; [references] requires a git or url source"
+                "reference `{raw}` looks like a CRAN version; [references] requires a git or url source"
             )));
         } else {
             if raw.is_empty() || raw.contains(['@', '#']) {
@@ -479,7 +479,7 @@ fn run_status(config_path: &Path, json: bool, quiet: bool, _verbose: bool) -> Re
             .is_some_and(CoherenceReport::has_mismatches)
     {
         return Err(Error::Verification(
-            "project.strict is true and installed-library coherence failed".into(),
+            "project.strict is true and installed library coherence failed".into(),
         ));
     }
     Ok(())
@@ -590,7 +590,13 @@ fn print_human_status(
     match verification {
         None => println!("vendor: unlocked"),
         Some(report) if report.is_clean() => println!("vendor: clean"),
-        Some(report) => println!("vendor: drift ({} mismatch(es))", report.mismatches.len()),
+        Some(report) => {
+            let count = report.mismatches.len();
+            println!(
+                "vendor: drift ({count} {})",
+                plural(count, "mismatch", "mismatches")
+            );
+        }
     }
     if let Some(coherence) = coherence {
         println!("coherence: {}", coherence_status_word(coherence.status));
@@ -609,7 +615,9 @@ fn print_human_status(
         println!("coherence: not checked (no lock)");
     }
     println!(
-        "cache: {artifacts} artifact(s), {bytes} byte(s) at {}",
+        "cache: {artifacts} {}, {bytes} {} at {}",
+        plural_u64(artifacts, "artifact", "artifacts"),
+        plural_u64(bytes, "byte", "bytes"),
         cache.display()
     );
     if let Some(install) = install {
@@ -676,15 +684,16 @@ fn run_sync(
         update_agents_file(&project_directory, &config)?;
         update_gitignore(&project_directory, &config)?;
         update_rbuildignore(&project_directory, &config)?;
-        // R starts with the user's startup files and may write to the
-        // terminal, so the live display is closed before it runs.
+        // Close the live display before running R, because R startup files can
+        // write to the terminal.
         progress.finish();
         let coherence = check_coherence(lock, &crate::rlib::inspect_in(&project_directory));
         emit_coherence(&config, lock, &coherence, quiet);
         if (args.strict || config.project.strict) && coherence.has_mismatches() {
+            let count = coherence.mismatches.len();
             return Err(Error::Verification(format!(
-                "installed-library coherence failed for {} package(s)",
-                coherence.mismatches.len()
+                "installed library coherence failed for {count} {}",
+                plural(count, "package", "packages")
             )));
         }
         if !quiet {
@@ -716,8 +725,8 @@ fn run_sync(
         &tools,
         &progress,
     )?;
-    // What remains is quick to write, and R starts with the user's startup
-    // files and may write to the terminal, so the live display closes here.
+    // Close the live display before writing remaining files and running R,
+    // because R startup files can write to the terminal.
     progress.finish();
     let lock = Lockfile::build(&config, &resolution, &vendored)?;
     lock.write(&lock_path)?;
@@ -731,22 +740,20 @@ fn run_sync(
         for warning in &vendored.warnings {
             eprintln!("warning: {warning}");
         }
+        let count = vendored.entries.len();
         println!(
-            "synchronized {} source entr{}",
-            vendored.entries.len(),
-            if vendored.entries.len() == 1 {
-                "y"
-            } else {
-                "ies"
-            }
+            "synchronized {count} source {}",
+            plural(count, "entry", "entries")
         );
         if verbose {
             println!("environment digest: {}", lock.environment_digest);
             let stats = fetcher.cache().stats()?;
             println!(
-                "cache: {} artifact(s), {} byte(s) at {}",
+                "cache: {} {}, {} {} at {}",
                 stats.artifacts,
+                plural_u64(stats.artifacts, "artifact", "artifacts"),
                 stats.bytes,
+                plural_u64(stats.bytes, "byte", "bytes"),
                 fetcher.cache().root().display()
             );
         }
@@ -760,9 +767,10 @@ fn run_sync(
     );
     let strict = args.strict || config.project.strict;
     if strict && coherence.has_mismatches() {
+        let count = coherence.mismatches.len();
         return Err(Error::Verification(format!(
-            "installed-library coherence failed for {} package(s)",
-            coherence.mismatches.len()
+            "installed library coherence failed for {count} {}",
+            plural(count, "package", "packages")
         )));
     }
     Ok(())
@@ -809,11 +817,12 @@ fn run_verify(
     if ok {
         Ok(())
     } else {
+        let count = tree.mismatches.len();
         Err(Error::Verification(format!(
-            "verification failed with {} tree mismatch(es){}",
-            tree.mismatches.len(),
+            "verification failed with {count} tree {}{}",
+            plural(count, "mismatch", "mismatches"),
             if coherence_failed {
-                " and an installed-library coherence mismatch"
+                " and an installed library coherence mismatch"
             } else {
                 ""
             }
@@ -835,9 +844,10 @@ fn emit_tree_report(report: &VerificationReport) {
         println!("verified {}", report.environment_digest);
         return;
     }
+    let count = report.mismatches.len();
     eprintln!(
-        "verification failed: {} mismatch(es)",
-        report.mismatches.len()
+        "verification failed: {count} {}",
+        plural(count, "mismatch", "mismatches")
     );
     for mismatch in &report.mismatches {
         eprintln!(
@@ -864,13 +874,13 @@ fn emit_coherence(config: &Config, lock: &Lockfile, report: &CoherenceReport, qu
                     report
                         .note
                         .as_deref()
-                        .unwrap_or("installed-library coherence could not be checked")
+                        .unwrap_or("could not check installed library coherence")
                 );
             }
         }
         CoherenceStatus::Clean => {
             if !quiet {
-                println!("installed-library coherence: clean");
+                println!("installed library coherence: clean");
             }
         }
         CoherenceStatus::Mismatch => {
@@ -899,8 +909,8 @@ fn emit_coherence(config: &Config, lock: &Lockfile, report: &CoherenceReport, qu
     }
 }
 
-/// The command that installs the locked packages, reading CRAN packages from
-/// the repository their sources were locked from.
+/// Builds the companion install command for locked packages, using the locked
+/// repository for CRAN entries.
 #[must_use]
 pub fn install_command(lock: &Lockfile) -> String {
     let targets = lock
@@ -927,9 +937,8 @@ pub fn install_command(lock: &Lockfile) -> String {
     format!("Rscript -e '{}'", expression.replace('\'', "'\"'\"'"))
 }
 
-/// The repository that the locked CRAN packages came from: the root of the
-/// `src/contrib` URL recorded for them. Reading it from the lock keeps the
-/// command on the vendored versions even when `okr.toml` has since changed.
+/// Extracts the CRAN repository root from locked package URLs so the install
+/// command stays pinned even if `okr.toml` changes.
 fn locked_repository(lock: &Lockfile) -> Option<&str> {
     lock.packages
         .iter()
@@ -938,6 +947,14 @@ fn locked_repository(lock: &Lockfile) -> Option<&str> {
             let url = package.url.as_deref()?;
             url.rfind("/src/contrib/").map(|root| &url[..root])
         })
+}
+
+const fn plural<'a>(count: usize, singular: &'a str, plural: &'a str) -> &'a str {
+    if count == 1 { singular } else { plural }
+}
+
+const fn plural_u64<'a>(count: u64, singular: &'a str, plural: &'a str) -> &'a str {
+    if count == 1 { singular } else { plural }
 }
 
 fn escape_r_string(value: &str) -> String {

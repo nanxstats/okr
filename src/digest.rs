@@ -1,4 +1,4 @@
-//! Deterministic file and source tree digests.
+//! Deterministic file and source tree SHA-256 digests.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -13,13 +13,13 @@ use crate::{Error, Result};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeDigest {
-    /// Prefixed digest suitable for lockfile storage.
+    /// Prefixed digest (`sha256:...`) for lockfile storage.
     pub digest: String,
-    /// `/`-normalized relative path to unprefixed file SHA-256.
+    /// Relative paths with `/` separators mapped to lowercase hex file SHA-256 digests.
     pub files: BTreeMap<String, String>,
 }
 
-/// Hash bytes as lowercase hexadecimal SHA-256.
+/// Computes the lowercase hexadecimal SHA-256 digest of `bytes`.
 #[must_use]
 pub fn sha256_bytes(bytes: impl AsRef<[u8]>) -> String {
     let mut hasher = Sha256::new();
@@ -27,7 +27,7 @@ pub fn sha256_bytes(bytes: impl AsRef<[u8]>) -> String {
     encode_hex(hasher.finalize().as_slice())
 }
 
-/// Hash a file without loading it all into memory.
+/// Computes the SHA-256 digest of a file by streaming it in chunks.
 pub fn sha256_file(path: &Path) -> Result<String> {
     sha256_reader(File::open(path)?)
 }
@@ -46,11 +46,10 @@ fn sha256_reader(reader: impl Read) -> Result<String> {
     Ok(encode_hex(hasher.finalize().as_slice()))
 }
 
-/// Hash the sorted `(relative-path, file-sha256)` inventory of a tree.
+/// Computes the aggregate SHA-256 digest of a directory's regular files.
 ///
-/// Each pair is encoded as `path<TAB>digest`; pairs are joined by `LF` with
-/// no trailing newline. Paths are reconstructed from components so host path
-/// separators never enter the digest.
+/// Encodes each entry as `path<TAB>digest` sorted by path and joined with LF
+/// (no trailing newline), using `/` separators regardless of host OS.
 pub fn tree_digest(root: &Path) -> Result<TreeDigest> {
     let mut files = BTreeMap::new();
     let mut cursor = Cursor::builder()
@@ -67,7 +66,7 @@ pub fn tree_digest(root: &Path) -> Result<TreeDigest> {
             return Err(Error::Io(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!(
-                    "source tree contains unsupported non-file entry {}",
+                    "source tree contains unsupported entry (not a regular file): {}",
                     dir_entry.path().display()
                 ),
             )));
@@ -233,7 +232,7 @@ mod tests {
         fs::write(directory.path().join("target"), b"contents").unwrap();
         symlink("target", directory.path().join("link")).unwrap();
         let error = tree_digest(directory.path()).unwrap_err();
-        assert!(error.to_string().contains("unsupported non-file"));
+        assert!(error.to_string().contains("not a regular file"));
     }
 
     #[test]

@@ -27,7 +27,7 @@ pub struct ParseError {
     pub message: String,
 }
 
-/// Parse all blank-line-delimited DCF stanzas.
+/// Parses blank-line-delimited DCF stanzas.
 pub fn parse(input: &str) -> std::result::Result<Vec<Record>, ParseError> {
     let mut records = Vec::new();
     let mut fields = BTreeMap::new();
@@ -88,7 +88,7 @@ pub fn parse(input: &str) -> std::result::Result<Vec<Record>, ParseError> {
     Ok(records)
 }
 
-/// Parse a `DESCRIPTION`, which must contain exactly one stanza.
+/// Parses a single-stanza `DESCRIPTION` file.
 pub fn parse_one(input: &str) -> std::result::Result<Record, ParseError> {
     let mut records = parse(input)?;
     if records.len() != 1 {

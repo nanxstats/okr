@@ -6,20 +6,20 @@
 
 Reproducible R source context for coding agents.
 
-Installed R packages are poor context for coding agents. R code is packed into
-binary lazy load databases (`.rdb`/`.rdx`), while compiled package `src/` trees
-are stripped at installation time. `okr` vendors exact source trees into a
-greppable synthetic monorepo with recorded integrity digests.
+Installed R packages give coding agents little source code to inspect. R code is
+packed into binary lazy load databases (`.rdb` and `.rdx`), and compiled `src/`
+trees are removed at installation time. okr vendors package source trees into a
+greppable synthetic monorepo and records integrity digests for verification.
 
 ## Install
 
-With Homebrew:
+Install okr with Homebrew:
 
 ```console
 brew install nanxstats/tap/okr
 ```
 
-Or with Cargo:
+Or install it with Cargo:
 
 ```console
 cargo install okr
@@ -34,18 +34,20 @@ okr sync
 # Point your coding agent at deps-src/
 ```
 
-`okr init` selects and writes the latest available exact dated CRAN snapshot,
-so a bare CRAN package can be added immediately. It checks from the current UTC
-date backward and keeps the successful package index in the download cache.
+`okr init` finds the latest available dated CRAN snapshot and writes its date
+to `okr.toml`, so you can add bare CRAN package names right away. It searches
+backward from the current UTC date and caches the package index for the first
+sync.
 
 `okr sync` writes `okr.lock`, `deps-src/_manifest.json`, and
-`deps-src/_manifest.md`. Repeating it with an intact tree is a no-op. It leaves
-`AGENTS.md` under project control by default; set `manifest.agents-file = true`
-to opt in to a small marker-delimited pointer to the source manifest.
+`deps-src/_manifest.md`. Running it again when the configuration and vendor
+tree are unchanged does nothing. By default, okr does not edit `AGENTS.md`. To
+add a managed pointer to the source manifest, set `manifest.agents-file = true`
+in `okr.toml`.
 
 ## Evaluation workflow
 
-Build the source context online, then use the integrity gate in an evaluation
+Build the source context online, then run `okr verify` in an evaluation
 sandbox:
 
 ```console
@@ -53,29 +55,31 @@ okr sync
 okr verify --strict --json
 ```
 
-`verify` always treats vendor-tree drift as an exit-4 failure. `--strict` also
-requires the read-only installed-library coherence check when R is available.
-Use `okr sync --offline` to rebuild entirely from the local content-addressed
-cache. The compact lock records one aggregate digest for each post-pruning
-source tree; verification recomputes it from every vendored file, and a rebuild
-from a locked source must reproduce it.
+`okr verify` exits with code 4 if any vendored file or generated manifest
+differs from `okr.lock`. Passing `--strict` also checks that installed R
+package versions match the lockfile when R is available, without modifying the
+R library. To rebuild the vendor tree from the local cache without network access, run
+`okr sync --offline`. The lockfile records one aggregate
+digest for each pruned source tree. `okr verify` recomputes that digest from
+every vendored file, and rebuilding from a locked source must produce the same
+digest.
 
-## GitHub authentication
+## Git and GitHub authentication
 
-`okr` uses the `gh` CLI when present and authenticated; otherwise it uses
-`GITHUB_TOKEN`; otherwise it uses anonymous GitHub API access with low rate
-limits. Private GitHub repositories use the same tiers before falling back to
-git. GitHub Enterprise and self-hosted GitLab, Codeberg, SSH, and other
-`git::` remotes use your existing git credential helpers and SSH configuration;
-`okr` never stores credentials.
+For GitHub API requests, okr uses the `gh` CLI when installed and
+authenticated, falls back to `GITHUB_TOKEN`, and otherwise uses anonymous
+access with lower rate limits. Private GitHub repositories try the same order
+before falling back to `git`. GitHub Enterprise, self-hosted GitLab, Codeberg,
+SSH URLs, and other `git::` remotes use your existing Git credential helpers
+and SSH configuration without storing credentials.
 
 ## Scope
 
-okr focuses on composable source context artifacts and verification.
-okr installs nothing: rig, pak, renv, and rv do that.
-It also does not infer OS packages or generate Dockerfiles.
-Use `renv::sysreqs()` or `pak::pkg_sysreqs()` for system requirements and
-renv's Docker workflow for container construction.
+okr handles source trees, manifests, and verification without installing R,
+installing packages, discovering OS dependencies, or generating Dockerfiles.
+Use `rig`, `pak`, `renv`, or `rv` to install R and packages, `renv::sysreqs()`
+or `pak::pkg_sysreqs()` for system requirements, and `renv`'s Docker workflow
+to build container images.
 
 ## License
 

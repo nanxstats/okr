@@ -1,6 +1,6 @@
 //! Progress reporting for `okr sync`.
 //!
-//! On an interactive terminal a sync draws a small live region on stderr:
+//! On an interactive terminal, `okr sync` draws a live region on stderr:
 //!
 //! ```text
 //! Resolved 12 sources in 1.4s
@@ -8,33 +8,31 @@
 //!     admiral  ━━━━━━━╸────────   1.9/4.1 MiB  412.5 KiB/s  from github.com
 //! ```
 //!
-//! The header names the phase and counts finished sources. Beneath it is a
-//! pool of rows, one for each source being worked on, which says what is
-//! happening to that source: a download with its bytes, rate, and host, or a
-//! step such as `resolving v1.5.0 via git ls-remote (3s)`. Three rules keep
-//! the region calm:
+//! The header shows the current phase and counts completed sources. Below it
+//! is a fixed pool of rows showing each active source's current step (such as
+//! `resolving v1.5.0 via git ls-remote (3s)`) or download progress (bytes,
+//! rate, and host).
 //!
-//! - A source gets a row only after it has been running for [`REVEAL_DELAY`],
-//!   so work served from the cache never flashes on screen. The header obeys
-//!   the same rule, so a fast sync draws nothing but its results.
-//! - A row is a slot rather than a transient line. A finished source leaves
-//!   its outcome in the slot, as in `✓ admiral  vendored 1.5.0
-//!   (forge-tarball)`, until another source needs it. The region therefore
-//!   grows to the number of sources in flight and then stops moving.
-//! - Each phase collapses into one durable summary line when it ends.
+//! To avoid flicker and jumping lines:
 //!
-//! `--verbose` keeps one durable line per source instead of reusing its row,
-//! and writes those lines even when stderr is not a terminal. Without
-//! `--verbose`, redirected output carries no progress at all.
+//! - Sources and headers appear only after [`REVEAL_DELAY`], so cache hits and
+//!   fast syncs draw only their final summaries.
+//! - Finished sources stay in their row slot (`✓ admiral  vendored 1.5.0
+//!   (forge-tarball)`) until another active source reuses that slot, so the
+//!   region never shrinks mid-phase.
+//! - Each phase collapses into one summary line when it finishes.
 //!
-//! Nothing else may write to the terminal while the region is live, because
-//! indicatif redraws it by moving the cursor over the lines it last drew.
-//! Host tools are therefore run with their output captured, and `sync`
-//! finishes the display before it runs R.
+//! `--verbose` prints one permanent line for each source instead of reusing
+//! rows, and also writes those lines when stderr is redirected. Without
+//! `--verbose`, redirected stderr prints no progress.
 //!
-//! The reporter and its tasks are `Send + Sync`, and every source reports
-//! through its own [`Task`], so the pool renders any number of sources at
-//! once. `sync` currently works on one source at a time.
+//! Because `indicatif` redraws by moving the cursor over its own lines, other
+//! code must not write to the terminal while the live region is active. Host
+//! tools run with captured output, and `sync` closes the live display before
+//! invoking R.
+//!
+//! The reporter and its [`Task`] handles are `Send + Sync` so multiple sources
+//! can report concurrently, although `sync` processes sources sequentially.
 
 use std::fmt;
 use std::io::{self, Read, Write};
@@ -46,17 +44,17 @@ use std::time::{Duration, Instant};
 
 use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressState, ProgressStyle};
 
-/// How often the live region is redrawn.
+/// Interval between live region redraws.
 const TICK_INTERVAL: Duration = Duration::from_millis(100);
-/// Work that finishes sooner than this is never drawn.
+/// Minimum duration before a header or row becomes visible.
 const REVEAL_DELAY: Duration = Duration::from_millis(200);
-/// Spinner frames. indicatif reserves the last string for a finished bar.
+/// Spinner frames (`indicatif` reserves the final string for a finished bar).
 const SPINNER_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏", " "];
 const BAR_CHARS: &str = "━╸─";
-/// Bounds for the source-name column shared by every row.
+/// Minimum and maximum widths for the source name column.
 const NAME_WIDTH: RangeInclusive<usize> = 8..=28;
 
-/// A counted stage of a sync.
+/// Counted stage of an `okr sync` run.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Phase {
     Resolve,
@@ -79,14 +77,13 @@ impl Phase {
     }
 }
 
-/// The progress reporter for one `okr sync` run.
+/// Progress reporter for one `okr sync` run.
 pub(crate) struct SyncProgress {
     display: Option<Owner>,
 }
 
 impl SyncProgress {
-    /// Choose a display for this run. `names` are the declared source names
-    /// and size the name column.
+    /// Creates a reporter sized to the declared source `names`.
     pub(crate) fn new<'a>(
         names: impl IntoIterator<Item = &'a str>,
         quiet: bool,
@@ -111,19 +108,19 @@ impl SyncProgress {
         }
     }
 
-    /// A reporter that draws and prints nothing.
+    /// Creates a disabled reporter that produces no output.
     pub(crate) const fn disabled() -> Self {
         Self { display: None }
     }
 
-    /// An animated display. `animate` starts the thread that redraws it;
-    /// tests leave it off and advance time themselves.
+    /// Creates an interactive display. When `animate` is false, callers drive
+    /// redraws manually (used in tests).
     fn live(target: ProgressDrawTarget, name_width: usize, verbose: bool, animate: bool) -> Self {
         let display = Display::Live(MultiProgress::with_draw_target(target));
         Self::with_display(display, name_width, verbose, animate)
     }
 
-    /// Durable lines only, for verbose runs without a terminal.
+    /// Creates a plain-text logger for verbose runs without a terminal.
     pub(crate) fn log(sink: Box<dyn Write + Send>, name_width: usize) -> Self {
         Self::with_display(Display::Log(Mutex::new(sink)), name_width, true, false)
     }
@@ -158,29 +155,29 @@ impl SyncProgress {
         self.display.as_ref().map(|owner| &owner.core)
     }
 
-    /// Describe uncounted work, such as verification, in the header.
+    /// Sets the header to an uncounted status message, such as verification.
     pub(crate) fn status(&self, title: &str) {
         if let Some(core) = self.core() {
             core.set_title(title, None);
         }
     }
 
-    /// Start a counted phase over `total` sources.
+    /// Starts a counted phase over `total` sources.
     pub(crate) fn begin(&self, phase: Phase, total: usize) {
         if let Some(core) = self.core() {
             core.set_title(phase.title(), Some(PhaseState::new(phase, total)));
         }
     }
 
-    /// End the current phase and replace its rows with one summary line.
+    /// Ends the current phase and replaces its rows with one summary line.
     pub(crate) fn complete(&self) {
         if let Some(core) = self.core() {
             core.complete_phase();
         }
     }
 
-    /// Start reporting one source. It counts toward the current phase once
-    /// [`Task::done`] is called; dropping it earlier reports nothing.
+    /// Starts tracking one source. Counts toward the phase only when
+    /// [`Task::done`] is called; dropping the handle earlier clears its row.
     pub(crate) fn task(&self, name: &str) -> Task {
         Task {
             handle: self.core().map(|core| {
@@ -190,8 +187,8 @@ impl SyncProgress {
         }
     }
 
-    /// Erase the live region, leaving only durable lines. Later calls on this
-    /// reporter and its tasks do nothing.
+    /// Clears the live region while keeping summary lines. Subsequent calls
+    /// on this reporter and its tasks are ignored.
     pub(crate) fn finish(&self) {
         if let Some(owner) = &self.display {
             owner.close();
@@ -199,9 +196,8 @@ impl SyncProgress {
     }
 }
 
-/// The owner of the display and its redraw thread. Dropping the reporter
-/// closes the display on the dropping thread and waits for the redraw
-/// thread, so an error printed afterwards never races a redraw.
+/// Owns the display and its redraw thread. Dropping it joins the redraw thread
+/// before closing so subsequent stderr output does not race a redraw.
 struct Owner {
     core: Arc<Core>,
     ticker: Mutex<Option<JoinHandle<()>>>,
@@ -241,9 +237,9 @@ fn spawn_ticker(core: Arc<Core>) -> Option<JoinHandle<()>> {
 }
 
 enum Display {
-    /// The animated region plus durable lines, drawn through indicatif.
+    /// Interactive region plus final summary lines, rendered through `indicatif`.
     Live(MultiProgress),
-    /// Durable lines written as plain text.
+    /// Plain-text summary lines written without terminal styling.
     Log(Mutex<Box<dyn Write + Send>>),
 }
 
@@ -255,9 +251,8 @@ struct Core {
     state: Mutex<State>,
 }
 
-/// Everything the display knows. Every bar is created, changed, and removed
-/// while this is locked, so the redraw thread and the working threads never
-/// interleave their updates.
+/// Shared display state. Holding this mutex serializes all `indicatif` bar
+/// mutations across the redraw thread and worker threads.
 struct State {
     closed: bool,
     born: Instant,
@@ -319,9 +314,9 @@ struct TransferRecord {
 }
 
 impl TransferRecord {
-    /// The average rate in bytes per second, once it has had a second to
-    /// settle. indicatif's own estimate would start from the jump a row makes
-    /// when it first appears partway through a download.
+    /// Computes the average throughput in bytes per second after one second of
+    /// streaming. Using our own clock avoids the spike `indicatif` computes
+    /// when a bar first appears mid-download.
     fn rate(&self, received: u64, now: Instant) -> Option<u64> {
         let elapsed = now.saturating_duration_since(self.streaming_since?);
         (elapsed >= Duration::from_secs(1))
@@ -331,18 +326,18 @@ impl TransferRecord {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RowKind {
-    /// A step in words, or a download whose size is unknown.
+    /// Text step or download with unknown total length.
     Text,
-    /// A download of known size.
+    /// Download with known total length.
     Bar,
-    /// The outcome of a finished source.
+    /// Completed source summary.
     Done,
 }
 
 struct Row {
     kind: RowKind,
     text: String,
-    /// Bytes received and expected. Only a [`RowKind::Bar`] draws them.
+    /// Bytes received and expected (used only for [`RowKind::Bar`]).
     position: u64,
     length: u64,
 }
@@ -359,10 +354,10 @@ impl Row {
 }
 
 impl TaskRecord {
-    /// The row for this source as of `now`.
+    /// Renders the row content for this source at `now`.
     ///
-    /// A download puts its numbers before its host, and the host before
-    /// anything else, so a narrow terminal truncates the least useful part.
+    /// Places byte counts before the host name so narrow terminals truncate
+    /// the host first.
     fn row(&self, now: Instant) -> Row {
         let waited = now.saturating_duration_since(self.step_started);
         let Some(transfer) = &self.transfer else {
@@ -387,7 +382,7 @@ impl TaskRecord {
             None if received > 0 => {
                 Row::text(format!("{:>9}{rate}  from {host}", format_bytes(received)))
             }
-            // Still connecting: nothing has arrived to count.
+            // Still connecting before response bytes arrive.
             None => {
                 let step = if self.step.is_empty() {
                     "downloading"
@@ -447,8 +442,8 @@ impl Core {
         if phase.downloaded > 0 {
             detail.push_str(&format!(" · {} downloaded", format_bytes(phase.downloaded)));
         }
-        // The header loses its title first, so the summary is never drawn
-        // above a header that still names the phase it just closed.
+        // Clear the header title before printing the summary so both lines do
+        // not display the completed phase simultaneously.
         self.replace_header(state);
         self.print(Line::Summary {
             headline: &headline,
@@ -527,7 +522,7 @@ impl Core {
         }
         let slot = state.slots.iter().position(|slot| slot.task == Some(id));
         if self.verbose {
-            // The durable line replaces the row, so the outcome is shown once.
+            // The permanent line replaces the row so the outcome appears once.
             if let (Some(index), Display::Live(multi)) = (slot, &self.display) {
                 multi.remove(&state.slots.remove(index).bar);
             }
@@ -553,7 +548,7 @@ impl Core {
         }
     }
 
-    /// Forget a source that ended without an outcome, as on an error.
+    /// Removes a source that ended without calling `done`, such as on error.
     fn abandon_task(&self, id: u64) {
         let mut guard = self.state();
         let state = &mut *guard;
@@ -568,7 +563,7 @@ impl Core {
         }
     }
 
-    /// Redraw the live region as of `now`.
+    /// Redraws the live region at timestamp `now`.
     fn tick(&self, now: Instant) {
         let Display::Live(multi) = &self.display else {
             return;
@@ -634,11 +629,10 @@ impl Core {
         }
     }
 
-    /// Bring a row up to date with the source that occupies it.
+    /// Updates a row slot with new content.
     ///
-    /// indicatif may draw after each change. Bytes are therefore set before
-    /// the style and the text, which makes every frame drawn on the way
-    /// either the previous one or the final one.
+    /// Sets byte progress before changing the style and message so intermediate
+    /// `indicatif` redraws never display mismatched fields.
     fn draw_row(&self, slot: &mut Slot, row: Row) {
         if row.kind == RowKind::Bar {
             if slot.bar.length() != Some(row.length) {
@@ -657,10 +651,8 @@ impl Core {
         slot.bar.tick();
     }
 
-    /// Show the current title in the header.
-    ///
-    /// The header is rebuilt off screen and swapped in whole, so no frame
-    /// pairs the new title with the old counter.
+    /// Replaces the header bar atomically so no frame pairs the new title with
+    /// the previous phase's counter.
     fn replace_header(&self, state: &mut State) {
         let Display::Live(multi) = &self.display else {
             return;
@@ -716,8 +708,8 @@ impl Core {
             for slot in state.slots.drain(..) {
                 multi.remove(&slot.bar);
             }
-            // Clearing the header redraws the region without its rows.
-            // `MultiProgress::clear` would also erase the durable lines.
+            // Clearing the header redraws the region without its rows;
+            // `MultiProgress::clear` would also erase the printed summary lines.
             if let Some(header) = state.header.take() {
                 header.finish_and_clear();
             }
@@ -739,8 +731,8 @@ impl State {
     }
 }
 
-/// The progress of one source. It reports nothing when the reporter is
-/// disabled, so callers never branch on whether progress is shown.
+/// Progress handle for one source. Does nothing when progress reporting is
+/// disabled.
 pub(crate) struct Task {
     handle: Option<(Arc<Core>, u64)>,
 }
@@ -750,15 +742,15 @@ impl Task {
         Self { handle: None }
     }
 
-    /// Say what is being done for this source right now.
+    /// Sets the current step label for this source.
     pub(crate) fn step(&self, step: &str) {
         if let Some((core, id)) = &self.handle {
             core.set_step(*id, step);
         }
     }
 
-    /// Start a download from `url` for this source. Only the host is shown,
-    /// so credentials embedded in a URL never reach the terminal.
+    /// Starts tracking a download from `url`. Displays only the host so
+    /// embedded URL credentials are not printed.
     pub(crate) fn transfer(&self, url: &str) -> Transfer {
         let received = Arc::new(AtomicU64::new(0));
         if let Some((core, id)) = &self.handle {
@@ -770,8 +762,8 @@ impl Task {
         }
     }
 
-    /// Record that this source succeeded. `outcome` reads as a short
-    /// past-tense clause, for example `vendored 1.5.0 (forge-tarball)`.
+    /// Marks this source complete with a short past-tense summary such as
+    /// `vendored 1.5.0 (forge-tarball)`.
     pub(crate) fn done(&self, outcome: &str) {
         if let Some((core, id)) = &self.handle {
             core.finish_task(*id, outcome);
@@ -787,21 +779,21 @@ impl Drop for Task {
     }
 }
 
-/// One download in flight. Dropping it ends the download.
+/// Active download handle; dropping it ends the transfer.
 pub(crate) struct Transfer {
     handle: Option<(Arc<Core>, u64)>,
     received: Arc<AtomicU64>,
 }
 
 impl Transfer {
-    /// Declare the expected size once the response headers are known.
+    /// Sets the expected download size once response headers arrive.
     pub(crate) fn set_length(&self, total: Option<u64>) {
         if let Some((core, id)) = &self.handle {
             core.set_transfer_length(*id, total);
         }
     }
 
-    /// Count the bytes read through `reader` toward this download.
+    /// Wraps `reader` to count downloaded bytes.
     pub(crate) fn wrap_read<R: Read>(&self, reader: R) -> impl Read + use<R> {
         CountingReader {
             reader,
@@ -818,8 +810,8 @@ impl Drop for Transfer {
     }
 }
 
-/// Counts bytes without locking, so reading stays cheap however often the
-/// display is redrawn.
+/// Counts bytes read with an atomic counter so reading does not lock the
+/// display mutex.
 struct CountingReader<R> {
     reader: R,
     received: Arc<AtomicU64>,
@@ -833,12 +825,11 @@ impl<R: Read> Read for CountingReader<R> {
     }
 }
 
-/// A bar with its text in place that is not on screen yet.
+/// Builds a hidden bar pre-populated with `prefix` and `message`.
 ///
-/// A bar draws whenever its text changes, so a row or header whose subject
-/// changes is built here and swapped in whole rather than edited in view.
-/// Styles are applied after the bar joins the live region, which is when
-/// indicatif can tell that their colors follow stderr.
+/// Swapping a pre-built bar into `MultiProgress` avoids transient frames with
+/// mixed prefixes and messages. Styles are attached after insertion so
+/// `indicatif` detects stderr color support.
 fn prepared_bar(prefix: &str, message: &str) -> ProgressBar {
     let bar = ProgressBar::with_draw_target(None, ProgressDrawTarget::hidden());
     bar.set_prefix(prefix.to_owned());
@@ -883,8 +874,7 @@ fn check_mark(_: &ProgressState, writer: &mut dyn fmt::Write) {
     let _ = writer.write_str("✓");
 }
 
-/// Append the time spent on a step once it is long enough to be worth
-/// showing. Steps without byte progress have no other sign of life.
+/// Appends elapsed seconds to `step` once at least one second has passed.
 fn with_elapsed(step: &str, elapsed: Duration) -> String {
     match elapsed.as_secs() {
         0 => step.to_owned(),
@@ -918,9 +908,8 @@ fn format_duration(duration: Duration) -> String {
     }
 }
 
-/// The largest binary unit that keeps `bytes` at or above one, as a divisor
-/// and a name. One decimal is shown, so a value that would round up to 1024
-/// moves to the next unit.
+/// Returns the largest binary unit keeping `bytes` at or above 1 (promoting
+/// values that would round up to 1024 at one decimal place).
 fn byte_unit(bytes: u64) -> (f64, &'static str) {
     const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
     let mut divisor = 1.0;
@@ -932,7 +921,7 @@ fn byte_unit(bytes: u64) -> (f64, &'static str) {
     (divisor, UNITS[unit])
 }
 
-/// A byte count such as `512 B` or `1.9 MiB`.
+/// Formats a byte count such as `512 B` or `1.9 MiB`.
 fn format_bytes(bytes: u64) -> String {
     match byte_unit(bytes) {
         (_, "B") => format!("{bytes} B"),
@@ -940,7 +929,7 @@ fn format_bytes(bytes: u64) -> String {
     }
 }
 
-/// Bytes received out of a known total, in the total's unit: `1.9/4.1 MiB`.
+/// Formats received bytes out of `total` in `total`'s unit (`1.9/4.1 MiB`).
 fn format_progress(received: u64, total: u64) -> String {
     match byte_unit(total) {
         (_, "B") => format!("{received}/{total} B"),
@@ -952,7 +941,7 @@ fn format_progress(received: u64, total: u64) -> String {
     }
 }
 
-/// The host of a remote URL, without any credentials it embeds.
+/// Extracts the display host from `url`, stripping any embedded credentials.
 pub(crate) fn display_host(url: &str) -> &str {
     const LOCAL: &str = "the local filesystem";
     let authority = match url.split_once("://") {
@@ -1298,7 +1287,7 @@ mod tests {
         );
         assert_eq!(text.lines().count(), 2, "{text}");
 
-        // A slow source reuses the row instead of adding one.
+        // A slow source reuses the idle row.
         let charlie = progress.task("charlie");
         charlie.step("cloning from example.org");
         progress.advance(SECOND);

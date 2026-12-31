@@ -4,66 +4,66 @@ icon: lucide/boxes
 
 # Context model
 
-`okr` treats source context as a separate project artifact, alongside the
-installed R library rather than inside it.
+okr stores source context as a separate project artifact alongside the installed
+R library rather than inside it.
 
-## The opacity problem
+## Installed R packages and source visibility
 
-After an R package is installed, much of its implementation is no longer
-available as ordinary source files. R functions are stored in `.rdb` and `.rdx`
-lazy-load databases, while compiled source under `src/` is omitted. A coding
-agent that relies on file search can see `DESCRIPTION` and `NAMESPACE`, but not
-the complete implementation it needs to reason about APIs and internals.
+After an R package is installed, most of its implementation is no longer stored
+as plain source files. R functions are packed into binary lazy load databases
+(`.rdb` and `.rdx`), and compiled source files under `src/` are omitted. A
+coding agent using file search can read `DESCRIPTION` and `NAMESPACE`, but it
+cannot inspect the full implementation to reason about APIs and internals.
 
-`okr` retrieves package source archives and Git repositories before that
-information is lost. It places their useful contents under one project-relative
-directory, creating a synthetic monorepo that ordinary search tools and coding
-agents can inspect.
+okr downloads package source archives and Git repositories and extracts their
+source files into one relative directory in your project. Standard search tools
+and coding agents can inspect this synthetic monorepo directly.
 
 ## Project artifacts
 
+A synced project contains the following files and directories:
+
 | Artifact | Role | Maintained by |
 |---|---|---|
-| `okr.toml` | Human-reviewed source declarations and policy | You, optionally through `okr add` |
-| `okr.lock` | Exact resolved provenance and integrity digests | `okr sync` |
-| `deps-src/<name>/` | Pruned source trees agents actually read | `okr sync` |
-| `deps-src/_manifest.md` | Compact human and agent index | `okr sync` |
-| `deps-src/_manifest.json` | Schema-versioned integration surface | `okr sync` |
-| Optional `AGENTS.md` marker | Persistent discovery instructions when explicitly enabled | `okr sync` |
+| `okr.toml` | Reviewed source declarations and policy | You, optionally through `okr add` |
+| `okr.lock` | Resolved provenance and integrity digests | `okr sync` |
+| `deps-src/<name>/` | Pruned source trees that agents read | `okr sync` |
+| `deps-src/_manifest.md` | Markdown index for humans and agents | `okr sync` |
+| `deps-src/_manifest.json` | Versioned JSON index for scripts and harnesses | `okr sync` |
+| Optional `AGENTS.md` marker | Persistent discovery instructions when enabled | `okr sync` |
 
-The configured vendor path can replace `deps-src`, but it must remain a safe
-relative path below the project.
+You can change the vendor path from `deps-src` in `okr.toml`, as long as it
+remains a safe relative path inside the project.
 
-## Convergence workflow
+## Sync workflow
 
-`okr sync` turns declarations into an attested source tree:
+`okr sync` builds a verified source tree from your declarations in five steps:
 
-1. Parse and validate the strict configuration.
-2. Resolve CRAN versions and remote refs to exact sources.
-3. Acquire archives into the content-addressed cache or clone through the
-   user's host tools.
-4. Extract safely, prune by entry kind, and atomically replace the vendor tree.
-5. Hash the resulting files, check them against a fresh lock, write the lock
-   and manifests, then inspect the R library read-only when `Rscript` is
-   available.
+1. Parse and validate `okr.toml`.
+2. Resolve CRAN versions and remote refs to pinned sources.
+3. Download archives into the SHA-256 cache or clone repositories using your
+   host tools.
+4. Extract archives safely, prune files by entry kind, and atomically replace
+   the vendor directory.
+5. Hash the resulting files, compare them against any current lock, write
+   `okr.lock` and the manifests, and inspect the installed R library without
+   modifying it when `Rscript` is available.
 
-Repeating this workflow with an unchanged configuration and intact tree takes a
-verification fast path. Rebuilding from the same locked sources must reproduce
-the same normalized metadata and tree digests.
+When `okr.toml` and the vendor tree match `okr.lock`, `okr sync` verifies the
+digests and exits without rewriting files. Rebuilding from the same locked
+sources must produce the same normalized metadata and tree digests.
 
-## Two entry kinds
+## Packages and references
 
-Packages and references share acquisition and attestation machinery but serve
-different purposes.
+Packages and references share the same fetching and verification pipeline, but
+they serve different roles.
 
-An R **package** has an exact package version read from `DESCRIPTION`. It is
-included in installed-library coherence checks and is pruned with R-specific
+An R _package_ has a version read from `DESCRIPTION`. okr includes packages in
+installed library coherence checks and prunes them with R package exclusion
 rules.
 
-A **reference** is any repository useful to an agent: a standard, protocol,
-template, example corpus, or non-R codebase. It has no package-version semantics
-and keeps nearly its entire tree. Its resolved commit or verified archive is
-still locked and hashed.
-
-This distinction lets a project provide broad context without pretending every
-source is an installable R dependency.
+A _reference_ is any other repository that provides useful context for an
+agent, such as a standard, protocol, template, example corpus, or non-R
+codebase. References have no package version checks and exclude only version
+control metadata by default. okr locks and hashes each reference's commit or
+verified archive.

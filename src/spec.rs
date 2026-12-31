@@ -1,14 +1,14 @@
-//! R `Remotes`-subset source specification parsing.
+//! Parser for the supported subset of R `Remotes` source specifications.
 
 use std::fmt;
 
 use crate::{Error, Result};
 
-/// Archive suffixes accepted by `url::` sources. The URL path is matched
-/// case-insensitively, and the downloaded bytes decide the actual format.
+/// Archive suffixes accepted for `url::` sources (matched case-insensitively;
+/// downloaded bytes determine the actual format).
 const ARCHIVE_SUFFIXES: &[&str] = &[".tar.gz", ".tgz", ".zip"];
 
-/// A supported remote source family.
+/// Supported remote source family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RemoteType {
@@ -42,7 +42,7 @@ impl fmt::Display for RemoteType {
     }
 }
 
-/// The source location carried by a remote specification.
+/// Source location carried by a remote specification.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "shape", rename_all = "kebab-case")]
 pub enum RemoteLocation {
@@ -51,7 +51,7 @@ pub enum RemoteLocation {
     Url { url: String },
 }
 
-/// A named git ref or GitHub's latest-release selector.
+/// Named Git ref or GitHub's latest release selector.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum RemoteRef {
@@ -69,7 +69,7 @@ impl RemoteRef {
     }
 }
 
-/// A validated remote source specification.
+/// Validated remote source specification.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RemoteSpec {
     pub remote_type: RemoteType,
@@ -78,7 +78,8 @@ pub struct RemoteSpec {
 }
 
 impl RemoteSpec {
-    /// Parse a remote specification. A missing type prefix means GitHub.
+    /// Parses a remote specification, defaulting to GitHub when no type prefix
+    /// is present.
     pub fn parse(input: &str) -> Result<Self> {
         validate_common(input)?;
         reject_deferred(input)?;
@@ -123,7 +124,8 @@ impl RemoteSpec {
         })
     }
 
-    /// Return the repository/package-shaped name used by `okr add`.
+    /// Derives a default entry name from the repository or archive name for
+    /// `okr add`.
     #[must_use]
     pub fn suggested_name(&self) -> String {
         let raw = match &self.location {
@@ -164,14 +166,15 @@ impl fmt::Display for RemoteSpec {
     }
 }
 
-/// The unambiguous string form accepted in `[packages]`.
+/// Parsed string declaration from `[packages]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PackageSpec {
     Cran { version: Option<String> },
     Remote(RemoteSpec),
 }
 
-/// Parse a package entry using the slash-or-double-colon disambiguation rule.
+/// Parses a `[packages]` entry, treating values containing `/` or `::` as
+/// remote specifications.
 pub fn parse_package(input: &str) -> Result<PackageSpec> {
     validate_common(input)?;
     if input.contains('/') || input.contains("::") {
@@ -188,7 +191,7 @@ pub fn parse_package(input: &str) -> Result<PackageSpec> {
     }
 }
 
-/// Parse a reference entry, rejecting the CRAN-shaped string form.
+/// Parses a `[references]` entry, rejecting CRAN version strings.
 pub fn parse_reference(input: &str) -> Result<RemoteSpec> {
     match parse_package(input)? {
         PackageSpec::Remote(spec) => Ok(spec),
@@ -198,7 +201,7 @@ pub fn parse_reference(input: &str) -> Result<RemoteSpec> {
     }
 }
 
-/// A full 40-character hexadecimal commit can bypass `git ls-remote`.
+/// Checks whether `value` is a 40-character hexadecimal commit SHA.
 #[must_use]
 pub fn is_full_commit_sha(value: &str) -> bool {
     value.len() == 40 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
@@ -222,7 +225,7 @@ fn parse_remote_type(kind: &str) -> Result<RemoteType> {
 
 fn reject_deferred(input: &str) -> Result<()> {
     if looks_like_pull_request(input) {
-        return spec_error("pull-request refs (#PR) are planned for milestone 0.2");
+        return spec_error("pull request refs (#PR) are planned for milestone 0.2");
     }
     Ok(())
 }
