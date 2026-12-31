@@ -4,9 +4,6 @@
 
 ### Documentation
 
-- Switch the documentation site to the native system font stack for text and
-  Automata Mono for code, and remove the unused Source Sans 3 and JetBrains
-  Mono font files.
 - Revise documentation, code comments, CLI help text, and user-facing messages
   to follow the Google Developer Documentation Style Guide, remove model
   writing tics, and reduce unnecessary hyphenation (#90). Also replace
