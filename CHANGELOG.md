@@ -1,5 +1,20 @@
 # Changelog
 
+## okr (development)
+
+### Dependencies
+
+- Upgrade `walkdir` from 2.5.0 to 3.1.1, with no new transitive dependencies.
+
+  `walkdir` 3 traverses directories through open directory handles (`openat`
+  and `fstatat` on Unix, and equivalent calls on Windows) so directory
+  renames or symlink swaps during a walk no longer cause
+  time-of-check-to-time-of-use (TOCTOU) errors. Tree hashing and vendor
+  pruning now use `walkdir::cursor::Cursor` to open files through their
+  parent directory handle and read relative paths via
+  `DirEntry::relative_path()`. Traversal errors preserve the underlying I/O
+  error kind and cause. Vendored trees and locked tree digests are unchanged.
+
 ## okr 0.1.14
 
 ### Bug fixes
